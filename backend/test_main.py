@@ -129,7 +129,8 @@ class MenuTests(unittest.TestCase):
             normalize_image(b"not an image")
 
     def test_batch_quote_preserves_order_and_prices(self):
-        from backend.main import Basket,quote
+        from backend.main import Basket,quote,initialize
+        initialize()
         rows,total=quote(Basket(items=[{"product_id":25,"variant":"Large","quantity":2},{"product_id":25,"variant":"Large","quantity":1}]))
         self.assertEqual(len(rows),2)
         self.assertEqual(total,24000)
