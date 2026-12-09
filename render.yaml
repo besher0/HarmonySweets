@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: harmony-sweets
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: COOKIE_SECURE
+        value: "1"
+      - key: WHATSAPP_NUMBER
+        value: "14374192018"
+      - key: CURRENCY
+        value: CAD

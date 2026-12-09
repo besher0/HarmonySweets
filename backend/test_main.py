@@ -13,6 +13,10 @@ class MenuTests(unittest.TestCase):
             r=c.get("/api/menu")
             self.assertEqual(r.status_code,200)
             self.assertEqual(len(r.json()["products"]),48)
+            self.assertEqual(c.get("/api/health").status_code,200)
+            from backend.main import initialize
+            initialize()
+            self.assertEqual(len(c.get("/api/menu").json()["products"]),48)
             self.assertEqual(c.get("/api/admin/menu").status_code,403)
             headers={"X-Harmony-Admin":"1"}
             self.assertEqual(c.get("/api/admin/menu",headers=headers).status_code,401)

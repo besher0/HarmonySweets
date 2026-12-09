@@ -1,6 +1,6 @@
 # Harmony Sweets
 
-Digital menu + cart + branded PDF quote + owner dashboard. React, TypeScript, Vite, FastAPI, SQLite and ReportLab.
+Digital menu + cart + branded PDF quote + owner dashboard. React, TypeScript, Vite, FastAPI, PostgreSQL (Neon), SQLite for local development and ReportLab.
 
 ## Development
 Requires Python 3.11+ and Node.js 22+.
@@ -21,4 +21,9 @@ Build with cd frontend && npm install && npm run build. Start FastAPI from the r
 
 PDFs expire after 24 hours. The WhatsApp button opens the owner chat with a link to the PDF, not a direct file attachment. A separate Share PDF option uses native file sharing on supported browsers. A customer must press Send in WhatsApp. No payment or tax calculation is implemented; requests are not confirmed sales.
 
-Seeded from the two provided menus (48 items). Medium/Large mappings and CAD are inferred; confirm with owner. Fatayer M/R labels kept as printed. Descriptions absent from source are empty. Initial product photographs can be restored with the import script. Admin uploads use local storage.
+Seeded from the two provided menus (48 items). Medium/Large mappings and CAD are inferred; confirm with owner. Fatayer M/R labels kept as printed. Descriptions absent from source are empty. Initial product photographs can be restored with the import script. Admin uploads and generated PDFs are stored in the configured database.
+
+## Render deployment (Neon)
+Connect the repository with a Render Blueprint, using render.yaml at the root, or create a Docker web service manually. Choose the desired plan (free is the default in the blueprint). Enter DATABASE_URL privately using your Neon connection string, and ADMIN_PASSWORD (12+ characters). No secrets belong in Git. The Dockerfile builds the frontend and serves it with FastAPI; no second service is required. The initial start creates the isolated harmony_sweets schema and seeds 48 products and two categories once. No other schemas are modified. Existing product edits are not overwritten on restart.
+
+Open /#admin, sign in, and upload HarmonySweets-assets.zip using Import original menu photos (ZIP). The 49 images (including logo) persist in Neon. New uploads and 24-hour PDF files also persist across redeploys. The free instance can sleep and cold starts are expected. Check /api/health and /api/menu after deploy. Back up the database and review rate limits and storage before high-volume use.
