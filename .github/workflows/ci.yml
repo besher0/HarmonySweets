@@ -52,6 +52,21 @@ jobs:
           python-version: '3.12'
       - run: pip install -r backend/requirements.txt httpx
       - run: python -m unittest backend.test_main
+      - name: Backup and restore disposable PostgreSQL
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$PG_CONTAINER" pg_dump -U postgres --no-owner --no-acl --schema=harmony_sweets -d harmony_test > /tmp/harmony-ci-backup.sql
+          docker exec "$PG_CONTAINER" createdb -U postgres harmony_restore_test
+          docker exec -i "$PG_CONTAINER" psql -U postgres -d harmony_restore_test -v ON_ERROR_STOP=1 < /tmp/harmony-ci-backup.sql > /dev/null
+          for table in categories products cloud_media media metadata; do
+            before=$(docker exec "$PG_CONTAINER" psql -U postgres -d harmony_test -tAc "SELECT count(*) FROM harmony_sweets.$table")
+            after=$(docker exec "$PG_CONTAINER" psql -U postgres -d harmony_restore_test -tAc "SELECT count(*) FROM harmony_sweets.$table")
+            test "$before" = "$after"
+            echo "$table: backup and restore row counts match ($after)"
+          done
+          rm /tmp/harmony-ci-backup.sql
   frontend:
     runs-on: ubuntu-latest
     steps:
@@ -95,6 +110,18 @@ jobs:
         env:
           SMOKE_ADMIN_PASSWORD: ci-only-test-password
         run: python scripts/smoke_browser.py
+      - name: Bounded local API timing
+        env:
+          SMOKE_ADMIN_PASSWORD: ci-only-test-password
+        run: python scripts/benchmark_local.py
+      - name: Save isolated browser screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harmony-browser-screenshots
+          path: test-screenshots/
+          if-no-files-found: ignore
+          retention-days: 7
       - if: failure()
         run: docker logs harmony-ci || true
       - if: always()

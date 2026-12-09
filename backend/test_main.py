@@ -530,3 +530,20 @@ class MenuTests(unittest.TestCase):
                     ).status_code,
                     404,
                 )
+
+    def test_cloudinary_connection_check(self):
+        headers = {"X-Harmony-Admin": "1"}
+        with TestClient(app) as c:
+            self.assertEqual(
+                c.post("/api/admin/cloudinary/check", headers=headers).status_code, 401
+            )
+            c.post("/api/admin/login", headers=headers, json={"password": "test-only-password"})
+            with patch("backend.main.cloud_ready", return_value=True):
+                with patch("backend.main.cloudinary.api.ping", return_value={"status": "ok"}):
+                    result = c.post("/api/admin/cloudinary/check", headers=headers)
+                    self.assertEqual(result.status_code, 200)
+                    self.assertEqual(result.json(), {"connected": True})
+                with patch("backend.main.cloudinary.api.ping", side_effect=RuntimeError("test")):
+                    result = c.post("/api/admin/cloudinary/check", headers=headers)
+                    self.assertEqual(result.status_code, 502)
+                    self.assertNotIn("RuntimeError", result.text)

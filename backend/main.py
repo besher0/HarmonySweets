@@ -22,6 +22,7 @@ else:
 
 import cloudinary
 import cloudinary.uploader
+import cloudinary.api
 from starlette.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse
 import psycopg
@@ -58,8 +59,13 @@ def invalidate_menu():
         menu_cache_until = 0.0
 
 
-if os.getenv("RENDER") == "true" and not DATABASE_URL:
-    raise RuntimeError("DATABASE_URL is required on Render")
+if os.getenv("RENDER") == "true":
+    if not DATABASE_URL:
+        raise RuntimeError("DATABASE_URL is required on Render")
+    if not SECURE:
+        raise RuntimeError("Secure cookies are required on Render")
+    if "*" in os.getenv("FORWARDED_ALLOW_IPS", "").split(","):
+        raise RuntimeError("Configure verified proxy addresses instead of wildcard trust")
 
 
 class Database:
@@ -612,6 +618,20 @@ def cloud_status():
             "SELECT COUNT(*) AS n FROM media m LEFT JOIN cloud_media c ON m.path=c.path WHERE c.path IS NULL"
         ).fetchone()["n"]
     return {"configured": cloud_ready(), "cloud_images": count, "remaining": remaining}
+
+
+@app.post("/api/admin/cloudinary/check", dependencies=[Depends(admin)])
+def check_cloudinary():
+    require_cloud()
+    try:
+        if cloudinary.api.ping(timeout=5).get("status") != "ok":
+            raise ValueError("Unexpected Cloudinary response")
+    except Exception as exc:
+        logging.getLogger("uvicorn.error").warning(
+            "Cloudinary connection check failed (%s)", type(exc).__name__
+        )
+        raise HTTPException(502, "Cloudinary connection failed. Check configuration and quota.")
+    return {"connected": True}
 
 
 @app.post("/api/admin/migrate-images", dependencies=[Depends(admin)])

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { api } from "./api";
 
 export function MediaPanel({
@@ -9,11 +10,30 @@ export function MediaPanel({
   run: (task: () => Promise<unknown>) => Promise<void>;
   refresh: () => Promise<unknown>;
 }) {
+  const [connected, setConnected] = useState(false);
   return (
     <details className="media-panel">
       <summary>
         Menu photography <span>Cloudinary · Import & migrate</span>
       </summary>
+      <div className="toolbar">
+        <button
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              setConnected(false);
+              const result = await api<{ connected: boolean }>(
+                "/api/admin/cloudinary/check",
+                { method: "POST" },
+              );
+              setConnected(result.connected);
+            })
+          }
+        >
+          Check Cloudinary connection
+        </button>
+        {connected && <span role="status">Cloudinary connected</span>}
+      </div>
       <div className="toolbar">
         <label>
           Import original menu photos (ZIP)

@@ -15,6 +15,7 @@ RULES = {
     "media": (180, 60),
     "login": (30, 60),
     "admin_read": (120, 60),
+    "cloud_check": (5, 60),
 }
 
 
@@ -31,6 +32,8 @@ def bucket_for(method, path):
         return "media"
     if path == "/api/admin/upload":
         return "upload"
+    if path == "/api/admin/cloudinary/check":
+        return "cloud_check"
     if (
         path == "/api/admin/migrate-images"
         or path == "/api/admin/import-assets"
@@ -97,13 +100,30 @@ class RequestGuard:
         path, method = scope["path"], scope["method"]
         request_id = uuid4().hex
         started = time.monotonic()
-        status = 500
         bucket = bucket_for(method, path)
+        logged = False
+
+        def log_request(status):
+            nonlocal logged
+            if logged or not bucket:
+                return
+            if status >= 400 or os.getenv("LOG_REQUEST_TIMINGS") == "1":
+                logging.getLogger("uvicorn.error").info(
+                    json.dumps(
+                        {
+                            "event": "request",
+                            "request_id": request_id,
+                            "route_group": bucket,
+                            "status": status,
+                            "duration_ms": round((time.monotonic() - started) * 1000, 1),
+                        }
+                    )
+                )
+                logged = True
 
         async def secured_send(message):
-            nonlocal status
             if message["type"] == "http.response.start":
-                status = message["status"]
+                log_request(message["status"])
                 headers = list(message.get("headers", []))
                 headers.append((b"x-request-id", request_id.encode()))
                 headers += [
@@ -138,9 +158,10 @@ class RequestGuard:
             retry = self.limiter.check((bucket, client_key(scope)), limit, seconds)
             if retry:
                 return await reject(429, "Too many requests. Try again later.", retry)
-        expensive = bucket in ("pdf", "upload", "import")
+        expensive = bucket in ("pdf", "upload", "import", "cloud_check")
         with self.lock:
-            allowed = self.total_inflight < 32 and (not expensive or self.inflight < 3)
+            capacity = 34 if path == "/api/health" else 32
+            allowed = self.total_inflight < capacity and (not expensive or self.inflight < 3)
             if allowed:
                 self.total_inflight += 1
                 if expensive:
@@ -163,8 +184,7 @@ class RequestGuard:
                         return await reject(413, "Request too large")
                 except ValueError:
                     return await reject(400, "Invalid Content-Length")
-                chunks = []
-                total = 0
+                chunks = bytearray()
                 deadline = time.monotonic() + 30
                 while True:
                     try:
@@ -178,11 +198,9 @@ class RequestGuard:
                     if time.monotonic() > deadline:
                         return await reject(408, "Request body timed out")
                     body = message.get("body", b"")
-                    total += len(body)
-                    if total > maximum:
+                    if len(chunks) + len(body) > maximum:
                         return await reject(413, "Request too large")
-                    if body:
-                        chunks.append(body)
+                    chunks.extend(body)
                     if not message.get("more_body", False):
                         break
                 original_receive = receive
@@ -194,7 +212,7 @@ class RequestGuard:
                         pending = False
                         return {
                             "type": "http.request",
-                            "body": b"".join(chunks),
+                            "body": bytes(chunks),
                             "more_body": False,
                         }
                     return await original_receive()
@@ -202,21 +220,11 @@ class RequestGuard:
                 receive = replay
 
             await self.app(scope, receive, secured_send)
+        except Exception:
+            log_request(500)
+            raise
         finally:
             with self.lock:
                 self.total_inflight -= 1
                 if expensive:
                     self.inflight -= 1
-            # Never log URLs, tokens, cookies, client addresses or bodies.
-            if bucket and (status >= 400 or os.getenv("LOG_REQUEST_TIMINGS") == "1"):
-                logging.getLogger("uvicorn.error").info(
-                    json.dumps(
-                        {
-                            "event": "request",
-                            "request_id": request_id,
-                            "route_group": bucket,
-                            "status": status,
-                            "duration_ms": round((time.monotonic() - started) * 1000, 1),
-                        }
-                    )
-                )
