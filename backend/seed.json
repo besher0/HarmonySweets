@@ -1,0 +1,806 @@
+{
+  "categories": [
+    {
+      "id": 1,
+      "name": "Desserts",
+      "position": 0,
+      "active": true
+    },
+    {
+      "id": 2,
+      "name": "Food & Catering",
+      "position": 1,
+      "active": true
+    }
+  ],
+  "products": [
+    {
+      "id": 1,
+      "category_id": 1,
+      "name": "Cheesecake cup",
+      "description": "",
+      "image": "/assets/sweet-01.webp",
+      "position": 0,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 500
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "category_id": 1,
+      "name": "Tiramisu Cup",
+      "description": "",
+      "image": "/assets/sweet-02.webp",
+      "position": 1,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 500
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "category_id": 1,
+      "name": "Mini cheesecake",
+      "description": "",
+      "image": "/assets/sweet-03.webp",
+      "position": 2,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 600
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "category_id": 1,
+      "name": "Lemon tart",
+      "description": "",
+      "image": "/assets/sweet-04.webp",
+      "position": 3,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 4500
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "category_id": 1,
+      "name": "Macarons",
+      "description": "",
+      "image": "/assets/sweet-05.webp",
+      "position": 4,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 250
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "category_id": 1,
+      "name": "Cookies",
+      "description": "",
+      "image": "/assets/sweet-06.webp",
+      "position": 5,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 400
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "category_id": 1,
+      "name": "Blueberry & lemon cheesecake",
+      "description": "",
+      "image": "/assets/sweet-07.webp",
+      "position": 6,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 4500
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "category_id": 1,
+      "name": "Maamoul 1 kg",
+      "description": "Pistachio; other filling text is incomplete in the source.",
+      "image": "/assets/sweet-08.webp",
+      "position": 7,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 4500
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "category_id": 1,
+      "name": "Oreo cheesecake",
+      "description": "",
+      "image": "/assets/sweet-09.webp",
+      "position": 8,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 4500
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "category_id": 1,
+      "name": "Lotus cheesecake",
+      "description": "",
+      "image": "/assets/sweet-10.webp",
+      "position": 9,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 4500
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "category_id": 1,
+      "name": "Berries cheesecake",
+      "description": "",
+      "image": "/assets/sweet-11.webp",
+      "position": 10,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 4500
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "category_id": 1,
+      "name": "Brownies",
+      "description": "",
+      "image": "/assets/sweet-12.webp",
+      "position": 11,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 4500
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "category_id": 1,
+      "name": "Coffee cheesecake",
+      "description": "",
+      "image": "/assets/sweet-13.webp",
+      "position": 12,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 5000
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "category_id": 1,
+      "name": "Pistachio marquis 1 kg",
+      "description": "",
+      "image": "/assets/sweet-14.webp",
+      "position": 13,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 6000
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "category_id": 1,
+      "name": "Mini chocolate tart",
+      "description": "",
+      "image": "/assets/sweet-15.webp",
+      "position": 14,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 350
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "category_id": 1,
+      "name": "Mini vanilla tart",
+      "description": "",
+      "image": "/assets/sweet-16.webp",
+      "position": 15,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 300
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "category_id": 1,
+      "name": "Eclair",
+      "description": "",
+      "image": "/assets/sweet-17.webp",
+      "position": 16,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 400
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "category_id": 1,
+      "name": "Glaze cake",
+      "description": "",
+      "image": "/assets/sweet-18.webp",
+      "position": 17,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 650
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "category_id": 1,
+      "name": "Chocolate cake cup",
+      "description": "",
+      "image": "/assets/sweet-19.webp",
+      "position": 18,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 500
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "category_id": 1,
+      "name": "Muhalabeeh",
+      "description": "",
+      "image": "/assets/sweet-20.webp",
+      "position": 19,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 500
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "category_id": 1,
+      "name": "Balouza",
+      "description": "",
+      "image": "/assets/sweet-21.webp",
+      "position": 20,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 500
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "category_id": 1,
+      "name": "Rice pudding",
+      "description": "",
+      "image": "/assets/sweet-22.webp",
+      "position": 21,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 500
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "category_id": 1,
+      "name": "Chocolate tart",
+      "description": "",
+      "image": "/assets/sweet-23.webp",
+      "position": 22,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 500
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "category_id": 1,
+      "name": "Maamoul waffle 1 kg",
+      "description": "",
+      "image": "/assets/sweet-24.webp",
+      "position": 23,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 4000
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "category_id": 2,
+      "name": "Tabouleh",
+      "description": "",
+      "image": "/assets/food-01.webp",
+      "position": 0,
+      "active": true,
+      "variants": [
+        {
+          "name": "Medium",
+          "price_cents": 4000
+        },
+        {
+          "name": "Large",
+          "price_cents": 8000
+        }
+      ]
+    },
+    {
+      "id": 26,
+      "category_id": 2,
+      "name": "Fatoush",
+      "description": "",
+      "image": "/assets/food-02.webp",
+      "position": 1,
+      "active": true,
+      "variants": [
+        {
+          "name": "Medium",
+          "price_cents": 4000
+        },
+        {
+          "name": "Large",
+          "price_cents": 7000
+        }
+      ]
+    },
+    {
+      "id": 27,
+      "category_id": 2,
+      "name": "Hummus",
+      "description": "",
+      "image": "/assets/food-03.webp",
+      "position": 2,
+      "active": true,
+      "variants": [
+        {
+          "name": "Medium",
+          "price_cents": 3000
+        },
+        {
+          "name": "Large",
+          "price_cents": 5500
+        }
+      ]
+    },
+    {
+      "id": 28,
+      "category_id": 2,
+      "name": "Mutabbal",
+      "description": "",
+      "image": "/assets/food-04.webp",
+      "position": 3,
+      "active": true,
+      "variants": [
+        {
+          "name": "Medium",
+          "price_cents": 3000
+        },
+        {
+          "name": "Large",
+          "price_cents": 5500
+        }
+      ]
+    },
+    {
+      "id": 29,
+      "category_id": 2,
+      "name": "Beetroot Mutabbal",
+      "description": "",
+      "image": "/assets/food-05.webp",
+      "position": 4,
+      "active": true,
+      "variants": [
+        {
+          "name": "Medium",
+          "price_cents": 4500
+        },
+        {
+          "name": "Large",
+          "price_cents": 7000
+        }
+      ]
+    },
+    {
+      "id": 30,
+      "category_id": 2,
+      "name": "Muhammara",
+      "description": "",
+      "image": "/assets/food-06.webp",
+      "position": 5,
+      "active": true,
+      "variants": [
+        {
+          "name": "Medium",
+          "price_cents": 4500
+        },
+        {
+          "name": "Large",
+          "price_cents": 7000
+        }
+      ]
+    },
+    {
+      "id": 31,
+      "category_id": 2,
+      "name": "Bechamel",
+      "description": "",
+      "image": "/assets/food-07.webp",
+      "position": 6,
+      "active": true,
+      "variants": [
+        {
+          "name": "Medium",
+          "price_cents": 7000
+        },
+        {
+          "name": "Large",
+          "price_cents": 11500
+        }
+      ]
+    },
+    {
+      "id": 32,
+      "category_id": 2,
+      "name": "Fettuccine",
+      "description": "",
+      "image": "/assets/food-08.webp",
+      "position": 7,
+      "active": true,
+      "variants": [
+        {
+          "name": "Medium",
+          "price_cents": 8500
+        },
+        {
+          "name": "Large",
+          "price_cents": 13000
+        }
+      ]
+    },
+    {
+      "id": 33,
+      "category_id": 2,
+      "name": "Meat Freekeh",
+      "description": "",
+      "image": "/assets/food-09.webp",
+      "position": 8,
+      "active": true,
+      "variants": [
+        {
+          "name": "Medium",
+          "price_cents": 10000
+        },
+        {
+          "name": "Large",
+          "price_cents": 15000
+        }
+      ]
+    },
+    {
+      "id": 34,
+      "category_id": 2,
+      "name": "Chicken Freekeh",
+      "description": "",
+      "image": "/assets/food-10.webp",
+      "position": 9,
+      "active": true,
+      "variants": [
+        {
+          "name": "Medium",
+          "price_cents": 8000
+        },
+        {
+          "name": "Large",
+          "price_cents": 12000
+        }
+      ]
+    },
+    {
+      "id": 35,
+      "category_id": 2,
+      "name": "Fried Kibbeh",
+      "description": "",
+      "image": "/assets/food-11.webp",
+      "position": 10,
+      "active": true,
+      "variants": [
+        {
+          "name": "Standard",
+          "price_cents": 350
+        }
+      ]
+    },
+    {
+      "id": 36,
+      "category_id": 2,
+      "name": "Kibbeh Tray",
+      "description": "",
+      "image": "/assets/food-12.webp",
+      "position": 11,
+      "active": true,
+      "variants": [
+        {
+          "name": "Medium",
+          "price_cents": 4000
+        }
+      ]
+    },
+    {
+      "id": 37,
+      "category_id": 2,
+      "name": "Kibbeh on Skewer",
+      "description": "",
+      "image": "/assets/food-13.webp",
+      "position": 12,
+      "active": true,
+      "variants": [
+        {
+          "name": "Medium",
+          "price_cents": 6500
+        }
+      ]
+    },
+    {
+      "id": 38,
+      "category_id": 2,
+      "name": "Peas with Rice",
+      "description": "",
+      "image": "/assets/food-14.webp",
+      "position": 13,
+      "active": true,
+      "variants": [
+        {
+          "name": "Medium",
+          "price_cents": 8000
+        },
+        {
+          "name": "Large",
+          "price_cents": 13000
+        }
+      ]
+    },
+    {
+      "id": 39,
+      "category_id": 2,
+      "name": "Syrian Kabab Hindi",
+      "description": "",
+      "image": "/assets/food-15.webp",
+      "position": 14,
+      "active": true,
+      "variants": [
+        {
+          "name": "Medium",
+          "price_cents": 9000
+        },
+        {
+          "name": "Large",
+          "price_cents": 14000
+        }
+      ]
+    },
+    {
+      "id": 40,
+      "category_id": 2,
+      "name": "Molokhia & Rice",
+      "description": "",
+      "image": "/assets/food-16.webp",
+      "position": 15,
+      "active": true,
+      "variants": [
+        {
+          "name": "Medium",
+          "price_cents": 6500
+        },
+        {
+          "name": "Large",
+          "price_cents": 11500
+        }
+      ]
+    },
+    {
+      "id": 41,
+      "category_id": 2,
+      "name": "Maqluba Meat",
+      "description": "",
+      "image": "/assets/food-17.webp",
+      "position": 16,
+      "active": true,
+      "variants": [
+        {
+          "name": "Medium",
+          "price_cents": 7000
+        },
+        {
+          "name": "Large",
+          "price_cents": 12000
+        }
+      ]
+    },
+    {
+      "id": 42,
+      "category_id": 2,
+      "name": "Yabrak",
+      "description": "",
+      "image": "/assets/food-18.webp",
+      "position": 17,
+      "active": true,
+      "variants": [
+        {
+          "name": "Medium",
+          "price_cents": 20000
+        },
+        {
+          "name": "Large",
+          "price_cents": 30000
+        }
+      ]
+    },
+    {
+      "id": 43,
+      "category_id": 2,
+      "name": "Yalanji",
+      "description": "",
+      "image": "/assets/food-19.webp",
+      "position": 18,
+      "active": true,
+      "variants": [
+        {
+          "name": "Medium",
+          "price_cents": 5000
+        },
+        {
+          "name": "Large",
+          "price_cents": 10000
+        }
+      ]
+    },
+    {
+      "id": 44,
+      "category_id": 2,
+      "name": "Musakhan Roll",
+      "description": "",
+      "image": "/assets/food-20.webp",
+      "position": 19,
+      "active": true,
+      "variants": [
+        {
+          "name": "Each piece",
+          "price_cents": 350
+        }
+      ]
+    },
+    {
+      "id": 45,
+      "category_id": 2,
+      "name": "Ouzi",
+      "description": "",
+      "image": "/assets/food-21.webp",
+      "position": 20,
+      "active": true,
+      "variants": [
+        {
+          "name": "Each piece",
+          "price_cents": 500
+        }
+      ]
+    },
+    {
+      "id": 46,
+      "category_id": 2,
+      "name": "Fatayer",
+      "description": "",
+      "image": "/assets/food-22.webp",
+      "position": 21,
+      "active": true,
+      "variants": [
+        {
+          "name": "M",
+          "price_cents": 250
+        },
+        {
+          "name": "R",
+          "price_cents": 300
+        }
+      ]
+    },
+    {
+      "id": 47,
+      "category_id": 2,
+      "name": "Chicken Wraps / Fajita",
+      "description": "",
+      "image": "/assets/food-23.webp",
+      "position": 22,
+      "active": true,
+      "variants": [
+        {
+          "name": "Mini",
+          "price_cents": 500
+        }
+      ]
+    },
+    {
+      "id": 48,
+      "category_id": 2,
+      "name": "Beef Fajita / Shawarma",
+      "description": "",
+      "image": "/assets/food-24.webp",
+      "position": 23,
+      "active": true,
+      "variants": [
+        {
+          "name": "Mini",
+          "price_cents": 550
+        }
+      ]
+    }
+  ]
+}
