@@ -98,3 +98,22 @@ class MenuTests(unittest.TestCase):
             self.assertEqual(r.status_code,429)
             self.assertIn("retry-after",r.headers)
         attempts.clear()
+
+    def test_pillow_webp_and_pdf_logo(self):
+        from backend.main import db
+        buf=io.BytesIO()
+        Image.new("RGB",(48,32),"white").save(buf,"WEBP")
+        with TestClient(app) as c:
+            with db() as con:
+                old=con.execute("SELECT content FROM media WHERE path=?",("/assets/logo.webp",)).fetchone()
+                con.execute("INSERT INTO media(path,content) VALUES(?,?) ON CONFLICT(path) DO UPDATE SET content=excluded.content",("/assets/logo.webp",buf.getvalue()))
+            try:
+                result=c.post("/api/orders/pdf",json={"items":[{"product_id":25,"variant":"Large","quantity":1}]})
+                self.assertEqual(result.status_code,200,result.text)
+                self.assertTrue(c.get(result.json()["pdf_path"]).content.startswith(b"%PDF"))
+            finally:
+                with db() as con:
+                    if old:
+                        con.execute("UPDATE media SET content=? WHERE path=?",(old["content"],"/assets/logo.webp"))
+                    else:
+                        con.execute("DELETE FROM media WHERE path=?",("/assets/logo.webp",))
