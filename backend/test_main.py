@@ -1,4 +1,6 @@
-import os, tempfile, unittest
+import os, tempfile, unittest, io
+from unittest.mock import patch
+from PIL import Image
 from pathlib import Path
 temp=tempfile.TemporaryDirectory()
 os.environ["DATA_DIR"]=temp.name
@@ -32,3 +34,26 @@ class MenuTests(unittest.TestCase):
             r=c.post("/api/admin/categories",headers=headers,json={"name":"Test","position":2})
             self.assertEqual(r.status_code,200)
             self.assertEqual(c.delete("/api/admin/categories/"+str(r.json()["id"]),headers=headers).status_code,200)
+
+    def test_cloudinary_upload_and_migration(self):
+        from backend.main import db
+        with TestClient(app) as c:
+            headers={"X-Harmony-Admin":"1"}
+            c.post("/api/admin/login",headers=headers,json={"password":"test-only-password"})
+            buf=io.BytesIO()
+            Image.new("RGB",(20,20),"red").save(buf,"PNG")
+            with patch("backend.main.cloud_ready",return_value=False):
+                self.assertEqual(c.post("/api/admin/upload",headers=headers,files={"file":("test.png",buf.getvalue(),"image/png")}).status_code,503)
+            with patch("backend.main.cloud_ready",return_value=True), patch("backend.main.cloudinary.uploader.upload",return_value={"public_id":"harmony-sweets/test","secure_url":"https://res.cloudinary.com/test/image/upload/test.webp"}):
+                result=c.post("/api/admin/upload",headers=headers,files={"file":("test.png",buf.getvalue(),"image/png")})
+                self.assertEqual(result.status_code,200,result.text)
+                path=result.json()["image"]
+                self.assertEqual(c.get(path,follow_redirects=False).status_code,307)
+                self.assertEqual(c.get(path,follow_redirects=False).headers["location"],result.json()["url"])
+                with db() as con:
+                    con.execute("INSERT INTO media(path,content) VALUES(?,?) ON CONFLICT(path) DO NOTHING",("/assets/legacy-test.webp",buf.getvalue()))
+                migrated=c.post("/api/admin/migrate-images",headers=headers)
+                self.assertEqual(migrated.status_code,200,migrated.text)
+                self.assertEqual(c.get("/assets/legacy-test.webp",follow_redirects=False).status_code,307)
+                with db() as con:
+                    self.assertIsNotNone(con.execute("SELECT content FROM media WHERE path=?",("/assets/legacy-test.webp",)).fetchone())

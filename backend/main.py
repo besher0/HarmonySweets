@@ -1,4 +1,10 @@
 import os, json, sqlite3, secrets, time, hmac, io, re, zipfile
+import hashlib
+import logging
+import cloudinary
+import cloudinary.uploader
+from starlette.concurrency import run_in_threadpool
+from fastapi.responses import RedirectResponse
 import psycopg
 from psycopg.rows import dict_row
 from pathlib import Path
@@ -67,6 +73,7 @@ def initialize():
             con.execute(f"CREATE TABLE IF NOT EXISTS {table} (id {pk}, data TEXT NOT NULL)")
         con.execute("CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         con.execute(f"CREATE TABLE IF NOT EXISTS media (path TEXT PRIMARY KEY, content {binary} NOT NULL)")
+        con.execute("CREATE TABLE IF NOT EXISTS cloud_media (path TEXT PRIMARY KEY, public_id TEXT NOT NULL, url TEXT NOT NULL)")
         con.execute(f"CREATE TABLE IF NOT EXISTS order_pdfs (token TEXT PRIMARY KEY, content {binary} NOT NULL, expires_at BIGINT NOT NULL)")
         con.execute("CREATE INDEX IF NOT EXISTS order_pdfs_expiry ON order_pdfs(expires_at)")
         if not con.execute("SELECT 1 FROM metadata WHERE key='seeded'").fetchone():
@@ -86,8 +93,36 @@ def get_media(path):
         row=con.execute("SELECT content FROM media WHERE path=?",(path,)).fetchone()
         return bytes(row["content"]) if row else None
 
+def cloud_ready():
+    cfg=cloudinary.config()
+    return bool(cfg.cloud_name and cfg.api_key and cfg.api_secret)
+
+def require_cloud():
+    if not cloud_ready():
+        raise HTTPException(503,"Cloudinary is not configured. Set CLOUDINARY_URL in Render.")
+
+def upload_cloud(path, content):
+    require_cloud()
+    digest=hashlib.sha256(content).hexdigest()[:24]
+    identifier="harmony-sweets/"+Path(path).stem+"-"+digest
+    stream=io.BytesIO(content)
+    stream.name=Path(path).name
+    try:
+        result=cloudinary.uploader.upload(stream,public_id=identifier,resource_type="image",format="webp",overwrite=False,timeout=25)
+        url=result["secure_url"]
+        if not url.startswith("https://res.cloudinary.com/"):
+            raise ValueError("Unexpected delivery URL")
+        return (path,result["public_id"],url)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Cloudinary upload failed (%s)",type(exc).__name__)
+        raise HTTPException(502,"Cloudinary upload failed. Check credentials and quota.")
+
+def save_cloud(con,entry):
+    con.execute("INSERT INTO cloud_media(path,public_id,url) VALUES(?,?,?) ON CONFLICT(path) DO UPDATE SET public_id=excluded.public_id,url=excluded.url",entry)
+
 @asynccontextmanager
 async def lifespan(app):
+
     initialize()
     yield
 
@@ -226,6 +261,7 @@ def delete_product(id:int):
 
 @app.post("/api/admin/upload",dependencies=[Depends(admin)])
 async def upload(file:UploadFile=File(...)):
+    require_cloud()
     raw=await file.read(8*1024*1024+1)
     if len(raw)>8*1024*1024: raise HTTPException(413,"Image exceeds 8 MB")
     try:
@@ -237,12 +273,16 @@ async def upload(file:UploadFile=File(...)):
             im.save(buf,"WEBP",quality=88)
     except Exception:
         raise HTTPException(422,"Invalid image")
+    path="/uploads/"+name
+    entry=await run_in_threadpool(upload_cloud,path,buf.getvalue())
     with db() as con:
-        con.execute("INSERT INTO media(path,content) VALUES(?,?)",("/uploads/"+name,buf.getvalue()))
-    return {"image":"/uploads/"+name}
+        save_cloud(con,entry)
+    return {"image":path,"url":entry[2],"public_id":entry[1]}
 
 @app.post("/api/admin/import-assets",dependencies=[Depends(admin)])
-async def import_assets(file:UploadFile=File(...)):
+async def import_assets(file:UploadFile=File(...),offset:int=0):
+    require_cloud()
+    if offset<0 or offset>=49: raise HTTPException(422,"Invalid import offset")
     raw=await file.read(12*1024*1024+1)
     if len(raw)>12*1024*1024: raise HTTPException(413,"Archive exceeds 12 MB")
     expected={"assets/logo.webp"} | {f"assets/{prefix}-{i:02}.webp" for prefix in ("sweet","food") for i in range(1,25)}
@@ -254,7 +294,7 @@ async def import_assets(file:UploadFile=File(...)):
                 raise ValueError("Unexpected archive contents")
             if sum(x.file_size for x in entries)>20*1024*1024:
                 raise ValueError("Archive too large")
-            for entry in entries:
+            for entry in sorted(entries,key=lambda x:x.filename)[offset:offset+4]:
                 if entry.file_size>2*1024*1024: raise ValueError("Image too large")
                 with Image.open(io.BytesIO(archive.read(entry))) as im:
                     im=ImageOps.exif_transpose(im).convert("RGB")
@@ -264,10 +304,32 @@ async def import_assets(file:UploadFile=File(...)):
                     decoded["/"+entry.filename]=buf.getvalue()
     except Exception:
         raise HTTPException(422,"Use the original HarmonySweets-assets.zip with 49 valid images")
+    for path,content in decoded.items():
+        entry=await run_in_threadpool(upload_cloud,path,content)
+        with db() as con:
+            save_cloud(con,entry)
+            # Keep only a tiny logo copy for reliable PDF generation.
+            if path=="/assets/logo.webp":
+                con.execute("INSERT INTO media(path,content) VALUES(?,?) ON CONFLICT(path) DO UPDATE SET content=excluded.content",(path,content))
+    return {"imported":len(decoded),"next_offset":offset+len(decoded) if offset+len(decoded)<49 else None}
+
+@app.get("/api/admin/cloudinary",dependencies=[Depends(admin)])
+def cloud_status():
     with db() as con:
-        for path,content in decoded.items():
-            con.execute("INSERT INTO media(path,content) VALUES(?,?) ON CONFLICT(path) DO UPDATE SET content=excluded.content",(path,content))
-    return {"imported":len(decoded)}
+        count=con.execute("SELECT COUNT(*) AS n FROM cloud_media").fetchone()["n"]
+        remaining=con.execute("SELECT COUNT(*) AS n FROM media m LEFT JOIN cloud_media c ON m.path=c.path WHERE c.path IS NULL").fetchone()["n"]
+    return {"configured":cloud_ready(),"cloud_images":count,"remaining":remaining}
+
+@app.post("/api/admin/migrate-images",dependencies=[Depends(admin)])
+def migrate_images():
+    require_cloud()
+    with db() as con:
+        rows=con.execute("SELECT m.path,m.content FROM media m LEFT JOIN cloud_media c ON m.path=c.path WHERE c.path IS NULL ORDER BY m.path LIMIT 4").fetchall()
+    for row in rows:
+        entry=upload_cloud(row["path"],bytes(row["content"]))
+        with db() as con:
+            save_cloud(con,entry)
+    return {"migrated":len(rows),**cloud_status()}
 
 @app.get("/api/health")
 def health():
@@ -280,6 +342,10 @@ def health():
 def serve_media(name:str,request:Request):
     if not re.fullmatch(r"[a-zA-Z0-9_-]+\.webp",name):
         raise HTTPException(404)
+    with db() as con:
+        cloud=con.execute("SELECT url FROM cloud_media WHERE path=?",(request.url.path,)).fetchone()
+    if cloud:
+        return RedirectResponse(cloud["url"],status_code=307,headers={"Cache-Control":"no-cache"})
     content=get_media(request.url.path)
     if content is None: raise HTTPException(404)
     return Response(content,media_type="image/webp",headers={"Cache-Control":"public, max-age=3600"})
