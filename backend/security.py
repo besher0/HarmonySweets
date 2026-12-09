@@ -1,4 +1,4 @@
-import os, time, threading, ipaddress, re
+import os, time, threading, ipaddress, asyncio
 from collections import OrderedDict
 from starlette.responses import JSONResponse
 
@@ -73,32 +73,6 @@ class RequestGuard:
             limit, seconds = RULES[bucket]
             retry = self.limiter.check((bucket, client_key(scope)),limit,seconds)
             if retry: return await reject(429,"Too many requests. Try again later.",retry)
-        # Bound entire body before FastAPI parses multipart or JSON. Read only on write routes.
-        if method in ("POST","PUT","PATCH","DELETE"):
-            maximum = 13*1024*1024 if path=="/api/admin/import-assets" else 9*1024*1024 if path=="/api/admin/upload" else 128*1024
-            headers = dict(scope.get("headers", []))
-            try:
-                if int(headers.get(b"content-length", b"0")) > maximum:
-                    return await reject(413,"Request too large")
-            except ValueError: return await reject(400,"Invalid Content-Length")
-            chunks=[]; total=0
-            while True:
-                message=await receive()
-                if message["type"]=="http.disconnect": return
-                body=message.get("body",b"")
-                total+=len(body)
-                if total>maximum: return await reject(413,"Request too large")
-                chunks.append(body)
-                if not message.get("more_body",False): break
-            original_receive=receive
-            pending=True
-            async def replay():
-                nonlocal pending
-                if pending:
-                    pending=False
-                    return {"type":"http.request","body":b"".join(chunks),"more_body":False}
-                return await original_receive()
-            receive=replay
         expensive=bucket in ("pdf","upload","import")
         if expensive:
             with self.lock:
@@ -106,6 +80,36 @@ class RequestGuard:
                 if allowed: self.inflight+=1
             if not allowed: return await reject(429,"Server busy. Try again shortly.",5)
         try:
+            # Bound entire body before FastAPI parses multipart or JSON. Read only on write routes.
+            if method in ("POST","PUT","PATCH","DELETE"):
+                maximum = 13*1024*1024 if path=="/api/admin/import-assets" else 9*1024*1024 if path=="/api/admin/upload" else 128*1024
+                headers = dict(scope.get("headers", []))
+                try:
+                    if int(headers.get(b"content-length", b"0")) > maximum:
+                        return await reject(413,"Request too large")
+                except ValueError: return await reject(400,"Invalid Content-Length")
+                chunks=[]; total=0
+                while True:
+                    try:
+                        message=await asyncio.wait_for(receive(),timeout=15)
+                    except asyncio.TimeoutError:
+                        return await reject(408,"Request body timed out")
+                    if message["type"]=="http.disconnect": return
+                    body=message.get("body",b"")
+                    total+=len(body)
+                    if total>maximum: return await reject(413,"Request too large")
+                    chunks.append(body)
+                    if not message.get("more_body",False): break
+                original_receive=receive
+                pending=True
+                async def replay():
+                    nonlocal pending
+                    if pending:
+                        pending=False
+                        return {"type":"http.request","body":b"".join(chunks),"more_body":False}
+                    return await original_receive()
+                receive=replay
+
             await self.app(scope,receive,secured_send)
         finally:
             if expensive:

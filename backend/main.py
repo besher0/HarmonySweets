@@ -1,7 +1,6 @@
 import os, json, sqlite3, secrets, time, hmac, io, re
 import hashlib
 import logging
-import threading
 from backend.security import RequestGuard, client_key
 from backend.cloud_config import normalize_cloudinary_url
 from backend.pdf import generate_pdf
@@ -41,9 +40,6 @@ PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 if os.getenv("RENDER") == "true" and not DATABASE_URL:
     raise RuntimeError("DATABASE_URL is required on Render")
-sessions = {}
-attempts = {}
-auth_lock = threading.Lock()
 
 class Database:
     def __init__(self, connection, postgres):
@@ -78,6 +74,12 @@ def initialize():
         for table in ("categories", "products"):
             con.execute(f"CREATE TABLE IF NOT EXISTS {table} (id {pk}, data TEXT NOT NULL)")
         con.execute("CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        con.execute("CREATE TABLE IF NOT EXISTS admin_sessions (token_hash TEXT PRIMARY KEY, expires_at BIGINT NOT NULL)")
+        con.execute("CREATE INDEX IF NOT EXISTS admin_session_expiry ON admin_sessions(expires_at)")
+        con.execute("CREATE TABLE IF NOT EXISTS login_attempts (client_key TEXT PRIMARY KEY, stamps TEXT NOT NULL, expires_at BIGINT NOT NULL)")
+        con.execute("CREATE INDEX IF NOT EXISTS login_attempt_expiry ON login_attempts(expires_at)")
+        con.execute("CREATE TABLE IF NOT EXISTS pdf_limits (client_key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires_at BIGINT NOT NULL)")
+        con.execute("CREATE INDEX IF NOT EXISTS pdf_limit_expiry ON pdf_limits(expires_at)")
         con.execute(f"CREATE TABLE IF NOT EXISTS media (path TEXT PRIMARY KEY, content {binary} NOT NULL)")
         con.execute("CREATE TABLE IF NOT EXISTS cloud_media (path TEXT PRIMARY KEY, public_id TEXT NOT NULL, url TEXT NOT NULL)")
         con.execute(f"CREATE TABLE IF NOT EXISTS order_pdfs (token TEXT PRIMARY KEY, content {binary} NOT NULL, expires_at BIGINT NOT NULL)")
@@ -180,12 +182,21 @@ def read_row(con,table,id):
         raise HTTPException(404,"Not found")
     return dict(json.loads(r["data"]),id=id)
 
+def auth_transaction(con, lock_id):
+    if con.postgres: con.execute("SELECT pg_advisory_xact_lock(?)",(lock_id,))
+    else: con.execute("BEGIN IMMEDIATE")
+
+def session_hash(token):
+    return hmac.new(PASSWORD.encode(),token.encode(),hashlib.sha256).hexdigest()
+
 def admin(request: Request):
     if request.headers.get("x-harmony-admin") != "1":
         raise HTTPException(403,"Missing admin header")
     token=request.cookies.get("harmony_session","")
-    with auth_lock:
-        valid=sessions.get(token,0)>=time.time()
+    if not PASSWORD or not re.fullmatch(r"[A-Za-z0-9_-]{43}",token):
+        raise HTTPException(401,"Sign in required")
+    with db() as con:
+        valid=con.execute("SELECT 1 FROM admin_sessions WHERE token_hash=? AND expires_at>?",(session_hash(token),int(time.time()))).fetchone()
     if not valid:
         raise HTTPException(401,"Sign in required")
 
@@ -195,35 +206,38 @@ def login(body: Login, request: Request, response: Response):
         raise HTTPException(403,"Missing admin header")
     if not PASSWORD or len(PASSWORD)<12:
         raise HTTPException(503,"Configure ADMIN_PASSWORD (12+ characters)")
-    now=time.time()
+    now=int(time.time())
     key=client_key(request.scope)
-    with auth_lock:
-        for ip, stamps in list(attempts.items()):
-            fresh=[t for t in stamps if t>now-900]
-            if fresh: attempts[ip]=fresh
-            else: attempts.pop(ip,None)
-        recent=attempts.get(key,[])
+    error=None
+    token=None
+    with db() as con:
+        auth_transaction(con,4274192020)
+        con.execute("DELETE FROM login_attempts WHERE expires_at<=?",(now,))
+        row=con.execute("SELECT stamps FROM login_attempts WHERE client_key=?",(key,)).fetchone()
+        recent=[ts for ts in json.loads(row["stamps"]) if ts>now-900] if row else []
         if len(recent)>=5:
-            raise HTTPException(429,"Try again later",headers={"Retry-After":str(max(1,int(recent[0]+900-now)+1))})
-        if not hmac.compare_digest(body.password.encode(),PASSWORD.encode()):
-            if len(attempts)>=10000 and key not in attempts:
-                raise HTTPException(429,"Try again later",headers={"Retry-After":"60"})
-            attempts[key]=recent+[now]
-            raise HTTPException(401,"Incorrect password")
-        attempts.pop(key,None)
-        for token in list(sessions):
-            if sessions[token]<now: sessions.pop(token,None)
-        if len(sessions)>=100:
-            sessions.pop(min(sessions,key=sessions.get),None)
-        token=secrets.token_urlsafe(32)
-        sessions[token]=now+28800
+            error=HTTPException(429,"Try again later",headers={"Retry-After":str(max(1,recent[0]+900-now))})
+        elif not hmac.compare_digest(body.password.encode(),PASSWORD.encode()):
+            if not row and con.execute("SELECT COUNT(*) AS n FROM login_attempts").fetchone()["n"]>=10000:
+                error=HTTPException(429,"Try again later",headers={"Retry-After":"60"})
+            else:
+                con.execute("INSERT INTO login_attempts(client_key,stamps,expires_at) VALUES(?,?,?) ON CONFLICT(client_key) DO UPDATE SET stamps=excluded.stamps,expires_at=excluded.expires_at",(key,json.dumps(recent+[now]),now+900))
+                error=HTTPException(401,"Incorrect password")
+        else:
+            con.execute("DELETE FROM login_attempts WHERE client_key=?",(key,))
+            con.execute("DELETE FROM admin_sessions WHERE expires_at<=?",(now,))
+            if con.execute("SELECT COUNT(*) AS n FROM admin_sessions").fetchone()["n"]>=100:
+                con.execute("DELETE FROM admin_sessions WHERE token_hash IN (SELECT token_hash FROM admin_sessions ORDER BY expires_at LIMIT 1)")
+            token=secrets.token_urlsafe(32)
+            con.execute("INSERT INTO admin_sessions(token_hash,expires_at) VALUES(?,?)",(session_hash(token),now+28800))
+    if error: raise error
     response.set_cookie("harmony_session",token,httponly=True,secure=SECURE,samesite="strict",max_age=28800,path="/api")
     return {"ok":True}
 
 @app.post("/api/admin/logout",dependencies=[Depends(admin)])
 def logout(request: Request,response: Response):
-    with auth_lock:
-        sessions.pop(request.cookies.get("harmony_session",""),None)
+    with db() as con:
+        con.execute("DELETE FROM admin_sessions WHERE token_hash=?",(session_hash(request.cookies.get("harmony_session","")),))
     response.delete_cookie("harmony_session",path="/api",secure=SECURE,httponly=True,samesite="strict")
     return {"ok":True}
 
@@ -378,8 +392,21 @@ def quote(basket):
             rows.append({"name":p["name"],"variant":v["name"],"quantity":line.quantity,"price_cents":v["price_cents"],"total_cents":v["price_cents"]*line.quantity})
     return rows,sum(r["total_cents"] for r in rows)
 
+def persistent_pdf_limit(key):
+    now=int(time.time())
+    with db() as con:
+        auth_transaction(con,4274192021)
+        con.execute("DELETE FROM pdf_limits WHERE expires_at<=?",(now,))
+        row=con.execute("SELECT count,expires_at FROM pdf_limits WHERE client_key=?",(key,)).fetchone()
+        if row and row["count"]>=5:
+            raise HTTPException(429,"Too many PDF requests",headers={"Retry-After":str(max(1,row["expires_at"]-now))})
+        if not row and con.execute("SELECT COUNT(*) AS n FROM pdf_limits").fetchone()["n"]>=10000:
+            raise HTTPException(429,"Too many PDF requests",headers={"Retry-After":"60"})
+        con.execute("INSERT INTO pdf_limits(client_key,count,expires_at) VALUES(?,?,?) ON CONFLICT(client_key) DO UPDATE SET count=pdf_limits.count+1",(key,1,now+60))
+
 @app.post("/api/orders/pdf")
 def order_pdf(basket:Basket,request:Request):
+    persistent_pdf_limit(client_key(request.scope))
     rows,total=quote(basket)
     now=int(time.time())
     token=secrets.token_urlsafe(24)

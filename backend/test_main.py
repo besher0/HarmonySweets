@@ -88,8 +88,10 @@ class MenuTests(unittest.TestCase):
             self.assertEqual(c.post("/api/admin/products",headers={"X-Harmony-Admin":"1"},json={}).status_code,401)
 
     def test_z_login_rate_limit(self):
-        from backend.main import attempts
-        attempts.clear()
+        from backend.main import db,initialize
+        initialize()
+        with db() as con:
+            con.execute("DELETE FROM login_attempts")
         with TestClient(app) as c:
             headers={"X-Harmony-Admin":"1"}
             for _ in range(5):
@@ -97,7 +99,8 @@ class MenuTests(unittest.TestCase):
             r=c.post("/api/admin/login",headers=headers,json={"password":"wrong"})
             self.assertEqual(r.status_code,429)
             self.assertIn("retry-after",r.headers)
-        attempts.clear()
+        with db() as con:
+            con.execute("DELETE FROM login_attempts")
 
     def test_pillow_webp_and_pdf_logo(self):
         from backend.main import db
@@ -155,3 +158,24 @@ class MenuTests(unittest.TestCase):
                         con.execute("UPDATE cloud_media SET public_id=?,url=? WHERE path=?",(old["public_id"],old["url"],path))
                     else:
                         con.execute("DELETE FROM cloud_media WHERE path=?",(path,))
+
+    def test_persistent_session_and_pdf_limit(self):
+        from backend.main import db,initialize,persistent_pdf_limit
+        from fastapi import HTTPException
+        initialize()
+        headers={"X-Harmony-Admin":"1"}
+        with TestClient(app) as c:
+            self.assertEqual(c.post("/api/admin/login",headers=headers,json={"password":"test-only-password"}).status_code,200)
+            token=c.cookies.get("harmony_session")
+        with TestClient(app) as c:
+            c.cookies.set("harmony_session",token)
+            self.assertEqual(c.get("/api/admin/menu",headers=headers).status_code,200)
+            self.assertEqual(c.post("/api/admin/logout",headers=headers).status_code,200)
+            self.assertEqual(c.get("/api/admin/menu",headers=headers).status_code,401)
+        try:
+            for _ in range(5): persistent_pdf_limit("test-persistence")
+            with self.assertRaises(HTTPException) as ctx: persistent_pdf_limit("test-persistence")
+            self.assertEqual(ctx.exception.status_code,429)
+        finally:
+            with db() as con:
+                con.execute("DELETE FROM pdf_limits WHERE client_key=?",("test-persistence",))
