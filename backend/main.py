@@ -1,6 +1,17 @@
 import os, json, sqlite3, secrets, time, hmac, io, re, zipfile
 import hashlib
 import logging
+from backend.cloud_config import normalize_cloudinary_url
+
+raw_cloud_url = os.environ.get("CLOUDINARY_URL", "")
+normalized_cloud_url = normalize_cloudinary_url(raw_cloud_url)
+if normalized_cloud_url:
+    os.environ["CLOUDINARY_URL"] = normalized_cloud_url
+else:
+    os.environ.pop("CLOUDINARY_URL", None)
+    if raw_cloud_url:
+        logging.getLogger(__name__).warning("Invalid CLOUDINARY_URL format; image uploads disabled until configured")
+
 import cloudinary
 import cloudinary.uploader
 from starlette.concurrency import run_in_threadpool
@@ -99,7 +110,7 @@ def cloud_ready():
 
 def require_cloud():
     if not cloud_ready():
-        raise HTTPException(503,"Cloudinary is not configured. Set CLOUDINARY_URL in Render.")
+        raise HTTPException(503,"Cloudinary is not configured. Set CLOUDINARY_URL to cloudinary://API_KEY:API_SECRET@CLOUD_NAME in Render.")
 
 def upload_cloud(path, content):
     require_cloud()

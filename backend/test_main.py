@@ -57,3 +57,19 @@ class MenuTests(unittest.TestCase):
                 self.assertEqual(c.get("/assets/legacy-test.webp",follow_redirects=False).status_code,307)
                 with db() as con:
                     self.assertIsNotNone(con.execute("SELECT content FROM media WHERE path=?",("/assets/legacy-test.webp",)).fetchone())
+
+    def test_cloudinary_url_normalization(self):
+        from backend.cloud_config import normalize_cloudinary_url
+        url="cloudinary://123456:test-secret@example-cloud"
+        self.assertEqual(normalize_cloudinary_url(url),url)
+        self.assertEqual(normalize_cloudinary_url('CLOUDINARY_URL="'+url+'"'),url)
+        self.assertEqual(normalize_cloudinary_url("  '"+url+"'  "),url)
+        self.assertEqual(normalize_cloudinary_url("https://res.cloudinary.com/test"),"")
+        self.assertEqual(normalize_cloudinary_url("cloudinary://API_KEY:API_SECRET@CLOUD_NAME"),"")
+        self.assertEqual(normalize_cloudinary_url("cloudinary://test"),"")
+
+    def test_invalid_cloudinary_configuration_does_not_crash_import(self):
+        import subprocess, sys
+        env=dict(os.environ,CLOUDINARY_URL="https://not-a-cloudinary-connection")
+        result=subprocess.run([sys.executable,"-c","from backend.main import app, cloud_ready; assert not cloud_ready()"],env=env,capture_output=True,text=True,timeout=30)
+        self.assertEqual(result.returncode,0,result.stderr)

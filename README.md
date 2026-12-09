@@ -30,3 +30,5 @@ Open /#admin, sign in, and upload HarmonySweets-assets.zip using Import original
 
 ## Cloudinary
 Set CLOUDINARY_URL in the Render service's Environment tab (from Cloudinary Console > API Keys). It has the form cloudinary://API_KEY:API_SECRET@CLOUD_NAME. Do not commit credentials. New product photos and ZIP imports require Cloudinary; existing images remain readable before configuration. From the owner dashboard choose Migrate existing images to Cloudinary to copy legacy Neon images in batches without deleting them. ZIP import runs in four-image batches; retrying the import is safe because Cloudinary public IDs incorporate the image digest. Image aliases redirect to the Cloudinary HTTPS delivery URL. Original Neon media is retained for rollback, including a logo copy for PDF generation. No automatic cloud resource deletion is performed.
+
+The Cloudinary connection value may be pasted with a surrounding quote or the `CLOUDINARY_URL=` prefix; these are normalized. Invalid values do not crash the website; uploads return HTTP 503 until configured correctly. Never paste the secret into GitHub.
