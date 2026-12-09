@@ -2,6 +2,7 @@
 
 import os
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
 
 import httpx
 import psycopg
@@ -9,7 +10,11 @@ import psycopg
 BASE = "http://127.0.0.1:10001"
 HEADERS = {"X-Harmony-Admin": "1", "X-Forwarded-Proto": "https"}
 PASSWORD = os.environ["ADMIN_PASSWORD"]
-with psycopg.connect(os.environ["DATABASE_URL"]) as con:
+dsn = os.environ["DATABASE_URL"]
+parsed = urlsplit(dsn)
+if parsed.hostname != "127.0.0.1" or parsed.path != "/harmony_profile" or parsed.query:
+    raise RuntimeError("Production profile requires a disposable local database")
+with psycopg.connect(dsn) as con:
     assert con.info.host == "127.0.0.1" and con.info.dbname == "harmony_profile"
     role = con.execute(
         "SELECT rolsuper, rolcreatedb, rolcreaterole, rolbypassrls FROM pg_roles WHERE rolname=current_user"
@@ -29,7 +34,7 @@ with httpx.Client(base_url=BASE, timeout=15, headers=HEADERS) as client:
     for i in range(5):
         r = client.post(
             "/api/admin/login",
-            headers={"X-Forwarded-For": f"203.0.113.{i+1}, 198.51.100.10"},
+            headers={"X-Forwarded-For": f"203.0.113.{i + 1}, 198.51.100.10"},
             json={"password": "invalid-test-value"},
         )
         assert r.status_code == 401, r.status_code
@@ -59,10 +64,12 @@ with httpx.Client(base_url=BASE, timeout=15, headers=HEADERS) as client:
 
 def get_menu(i):
     with httpx.Client(base_url=BASE, timeout=15) as client:
-        return client.get("/api/menu", headers={"X-Forwarded-For": f"192.0.2.{i+1}"}).status_code
+        return client.get("/api/menu", headers={"X-Forwarded-For": f"192.0.2.{i + 1}"}).status_code
 
 
 with ThreadPoolExecutor(max_workers=12) as executor:
     assert list(executor.map(get_menu, range(60))) == [200] * 60
 
-print("Production profile: restricted PostgreSQL role, security headers, cookies, proxy and 60 concurrent menu requests passed")
+print(
+    "Production profile: restricted PostgreSQL role, security headers, cookies, proxy and 60 concurrent menu requests passed"
+)
