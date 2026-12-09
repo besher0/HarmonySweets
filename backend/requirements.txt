@@ -1,7 +1,8 @@
-fastapi>=0.115,<1
-uvicorn[standard]>=0.30,<1
-reportlab>=4.2,<5
-pillow>=10.4,<13
-python-multipart>=0.0.20,<1
-psycopg[binary]>=3.2,<4
-cloudinary>=1.44,<2
+-c constraints.txt
+fastapi==0.166.0
+uvicorn[standard]==0.56.0
+reportlab==4.5.1
+pillow==12.3.0
+python-multipart==0.0.34
+psycopg[binary]==3.3.10
+cloudinary==1.47.0

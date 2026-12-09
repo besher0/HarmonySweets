@@ -1,4 +1,6 @@
 name: CI
+permissions:
+  contents: read
 on: [push, pull_request]
 jobs:
   backend:
@@ -10,6 +12,10 @@ jobs:
           python-version: '3.12'
       - run: pip install -r backend/requirements.txt httpx
       - run: python -m unittest backend.test_main
+      - name: Audit Python dependencies
+        run: |
+          python -m pip install pip-audit
+          python -m pip_audit -r backend/requirements.txt
   postgres:
     runs-on: ubuntu-latest
     services:
@@ -42,6 +48,16 @@ jobs:
         with:
           node-version: '22'
       - run: npm install
+        working-directory: frontend
+      - name: Record resolved frontend lockfile
+        if: github.ref == 'refs/heads/refactor/security-hardening'
+        working-directory: frontend
+        run: |
+          echo HARMONY_LOCK_BEGIN
+          cat package-lock.json
+          echo HARMONY_LOCK_END
+          npm list --depth=0 --json
+      - run: npm audit --audit-level=high
         working-directory: frontend
       - run: npm run build
         working-directory: frontend
