@@ -14,4 +14,4 @@ COPY --from=frontend /app/frontend/dist ./frontend/dist
 RUN mkdir -p assets backend/data && useradd --create-home appuser && chown -R appuser:appuser /app
 USER appuser
 EXPOSE 10000
-CMD ["sh", "-c", "exec uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-10000}"]
+CMD ["sh", "-c", "exec uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-10000} --no-access-log"]

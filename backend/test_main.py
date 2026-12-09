@@ -73,3 +73,28 @@ class MenuTests(unittest.TestCase):
         env=dict(os.environ,CLOUDINARY_URL="https://not-a-cloudinary-connection")
         result=subprocess.run([sys.executable,"-c","from backend.main import app, cloud_ready; assert not cloud_ready()"],env=env,capture_output=True,text=True,timeout=30)
         self.assertEqual(result.returncode,0,result.stderr)
+
+    def test_security_limits(self):
+        from backend.security import LocalLimiter, client_key
+        limit=LocalLimiter(maximum=2)
+        self.assertEqual(limit.check(("pdf","a"),2,60),0)
+        self.assertEqual(limit.check(("pdf","a"),2,60),0)
+        self.assertGreater(limit.check(("pdf","a"),2,60),0)
+        self.assertEqual(client_key({"client":("127.0.0.1",1),"headers":[(b"x-forwarded-for",b"8.8.8.8")]}),"127.0.0.1")
+        with TestClient(app) as c:
+            r=c.get("/api/menu")
+            self.assertEqual(r.headers["x-content-type-options"],"nosniff")
+            self.assertEqual(c.post("/api/orders/pdf",content=b"x"*131073).status_code,413)
+            self.assertEqual(c.post("/api/admin/products",headers={"X-Harmony-Admin":"1"},json={}).status_code,401)
+
+    def test_z_login_rate_limit(self):
+        from backend.main import attempts
+        attempts.clear()
+        with TestClient(app) as c:
+            headers={"X-Harmony-Admin":"1"}
+            for _ in range(5):
+                self.assertEqual(c.post("/api/admin/login",headers=headers,json={"password":"wrong"}).status_code,401)
+            r=c.post("/api/admin/login",headers=headers,json={"password":"wrong"})
+            self.assertEqual(r.status_code,429)
+            self.assertIn("retry-after",r.headers)
+        attempts.clear()

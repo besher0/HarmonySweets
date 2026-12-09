@@ -1,6 +1,8 @@
 import os, json, sqlite3, secrets, time, hmac, io, re, zipfile
 import hashlib
 import logging
+import threading
+from backend.security import RequestGuard, client_key
 from backend.cloud_config import normalize_cloudinary_url
 
 raw_cloud_url = os.environ.get("CLOUDINARY_URL", "")
@@ -48,6 +50,7 @@ if os.getenv("RENDER") == "true" and not DATABASE_URL:
     raise RuntimeError("DATABASE_URL is required on Render")
 sessions = {}
 attempts = {}
+auth_lock = threading.Lock()
 Image.MAX_IMAGE_PIXELS = 20_000_000
 
 class Database:
@@ -137,7 +140,9 @@ async def lifespan(app):
     initialize()
     yield
 
-app = FastAPI(title="Harmony Sweets API", lifespan=lifespan)
+production = os.getenv("RENDER") == "true"
+app = FastAPI(title="Harmony Sweets API", lifespan=lifespan, docs_url=None if production else "/docs", redoc_url=None if production else "/redoc", openapi_url=None if production else "/openapi.json")
+app.add_middleware(RequestGuard)
 
 class Category(BaseModel):
     name: str = Field(min_length=1,max_length=100)
@@ -181,7 +186,9 @@ def admin(request: Request):
     if request.headers.get("x-harmony-admin") != "1":
         raise HTTPException(403,"Missing admin header")
     token=request.cookies.get("harmony_session","")
-    if sessions.get(token,0)<time.time():
+    with auth_lock:
+        valid=sessions.get(token,0)>=time.time()
+    if not valid:
         raise HTTPException(401,"Sign in required")
 
 @app.post("/api/admin/login")
@@ -191,24 +198,34 @@ def login(body: Login, request: Request, response: Response):
     if not PASSWORD or len(PASSWORD)<12:
         raise HTTPException(503,"Configure ADMIN_PASSWORD (12+ characters)")
     now=time.time()
-    key=request.client.host if request.client else "unknown"
-    recent=[t for t in attempts.get(key,[]) if t>now-300]
-    if len(recent)>=8:
-        raise HTTPException(429,"Try again later")
-    if not hmac.compare_digest(body.password.encode(),PASSWORD.encode()):
-        attempts[key]=recent+[now]
-        raise HTTPException(401,"Incorrect password")
-    attempts.pop(key,None)
-    for token in list(sessions):
-        if sessions[token]<now: sessions.pop(token,None)
-    token=secrets.token_urlsafe(32)
-    sessions[token]=now+28800
+    key=client_key(request.scope)
+    with auth_lock:
+        for ip, stamps in list(attempts.items()):
+            fresh=[t for t in stamps if t>now-900]
+            if fresh: attempts[ip]=fresh
+            else: attempts.pop(ip,None)
+        recent=attempts.get(key,[])
+        if len(recent)>=5:
+            raise HTTPException(429,"Try again later",headers={"Retry-After":str(max(1,int(recent[0]+900-now)+1))})
+        if not hmac.compare_digest(body.password.encode(),PASSWORD.encode()):
+            if len(attempts)>=10000 and key not in attempts:
+                raise HTTPException(429,"Try again later",headers={"Retry-After":"60"})
+            attempts[key]=recent+[now]
+            raise HTTPException(401,"Incorrect password")
+        attempts.pop(key,None)
+        for token in list(sessions):
+            if sessions[token]<now: sessions.pop(token,None)
+        if len(sessions)>=100:
+            sessions.pop(min(sessions,key=sessions.get),None)
+        token=secrets.token_urlsafe(32)
+        sessions[token]=now+28800
     response.set_cookie("harmony_session",token,httponly=True,secure=SECURE,samesite="strict",max_age=28800,path="/api")
     return {"ok":True}
 
 @app.post("/api/admin/logout",dependencies=[Depends(admin)])
 def logout(request: Request,response: Response):
-    sessions.pop(request.cookies.get("harmony_session",""),None)
+    with auth_lock:
+        sessions.pop(request.cookies.get("harmony_session",""),None)
     response.delete_cookie("harmony_session",path="/api",secure=SECURE,httponly=True,samesite="strict")
     return {"ok":True}
 
@@ -408,6 +425,7 @@ def order_pdf(basket:Basket,request:Request):
     buffer=io.BytesIO()
     generate_pdf(buffer,rows,total,token[:8].upper())
     with db() as con:
+        if con.postgres: con.execute("SELECT pg_advisory_xact_lock(4274192019)")
         con.execute("DELETE FROM order_pdfs WHERE expires_at<=?",(now,))
         if con.execute("SELECT COUNT(*) AS n FROM order_pdfs").fetchone()["n"]>=2000:
             raise HTTPException(503,"PDF capacity reached; try later")
