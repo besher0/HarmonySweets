@@ -117,3 +117,13 @@ class MenuTests(unittest.TestCase):
                         con.execute("UPDATE media SET content=? WHERE path=?",(old["content"],"/assets/logo.webp"))
                     else:
                         con.execute("DELETE FROM media WHERE path=?",("/assets/logo.webp",))
+
+    def test_shared_image_processing(self):
+        from backend.images import normalize_image
+        buf=io.BytesIO()
+        Image.new("RGB",(1300,650),"blue").save(buf,"PNG")
+        with Image.open(io.BytesIO(normalize_image(buf.getvalue()))) as image:
+            self.assertEqual(image.format,"WEBP")
+            self.assertEqual(image.size,(1200,600))
+        with self.assertRaises(ValueError):
+            normalize_image(b"not an image")

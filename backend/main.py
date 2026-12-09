@@ -1,9 +1,11 @@
-import os, json, sqlite3, secrets, time, hmac, io, re, zipfile
+import os, json, sqlite3, secrets, time, hmac, io, re
 import hashlib
 import logging
 import threading
 from backend.security import RequestGuard, client_key
 from backend.cloud_config import normalize_cloudinary_url
+from backend.pdf import generate_pdf
+from backend.images import normalize_image, decode_menu_archive
 
 raw_cloud_url = os.environ.get("CLOUDINARY_URL", "")
 normalized_cloud_url = normalize_cloudinary_url(raw_cloud_url)
@@ -22,24 +24,15 @@ import psycopg
 from psycopg.rows import dict_row
 from pathlib import Path
 from contextlib import asynccontextmanager, contextmanager
-from decimal import Decimal
-from xml.sax.saxutils import escape
 from fastapi import FastAPI, HTTPException, Request, Depends, Response, UploadFile, File
-from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from PIL import Image, ImageOps
-from reportlab.lib import colors
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.lib.units import mm
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image as PDFImage
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = Path(os.getenv("DATA_DIR", str(ROOT / "backend" / "data")))
 ASSETS = ROOT / "assets"
 UPLOADS = DATA / "uploads"
-PDFS = DATA / "pdfs"
-for folder in (DATA, ASSETS, UPLOADS, PDFS):
+for folder in (DATA, ASSETS, UPLOADS):
     folder.mkdir(parents=True, exist_ok=True)
 PHONE = os.getenv("WHATSAPP_NUMBER", "14374192018")
 CURRENCY = os.getenv("CURRENCY", "CAD")
@@ -51,7 +44,6 @@ if os.getenv("RENDER") == "true" and not DATABASE_URL:
 sessions = {}
 attempts = {}
 auth_lock = threading.Lock()
-Image.MAX_IMAGE_PIXELS = 20_000_000
 
 class Database:
     def __init__(self, connection, postgres):
@@ -293,16 +285,11 @@ async def upload(file:UploadFile=File(...)):
     raw=await file.read(8*1024*1024+1)
     if len(raw)>8*1024*1024: raise HTTPException(413,"Image exceeds 8 MB")
     try:
-        with Image.open(io.BytesIO(raw)) as im:
-            im=ImageOps.exif_transpose(im).convert("RGB")
-            im.thumbnail((1200,1200))
-            name=secrets.token_hex(16)+".webp"
-            buf=io.BytesIO()
-            im.save(buf,"WEBP",quality=88)
-    except Exception:
+        content=normalize_image(raw)
+    except ValueError:
         raise HTTPException(422,"Invalid image")
-    path="/uploads/"+name
-    entry=await run_in_threadpool(upload_cloud,path,buf.getvalue())
+    path="/uploads/"+secrets.token_hex(16)+".webp"
+    entry=await run_in_threadpool(upload_cloud,path,content)
     with db() as con:
         save_cloud(con,entry)
     return {"image":path,"url":entry[2],"public_id":entry[1]}
@@ -313,24 +300,9 @@ async def import_assets(file:UploadFile=File(...),offset:int=0):
     if offset<0 or offset>=49: raise HTTPException(422,"Invalid import offset")
     raw=await file.read(12*1024*1024+1)
     if len(raw)>12*1024*1024: raise HTTPException(413,"Archive exceeds 12 MB")
-    expected={"assets/logo.webp"} | {f"assets/{prefix}-{i:02}.webp" for prefix in ("sweet","food") for i in range(1,25)}
-    decoded={}
     try:
-        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-            entries=[x for x in archive.infolist() if not x.is_dir()]
-            if len(entries)!=49 or {x.filename for x in entries}!=expected:
-                raise ValueError("Unexpected archive contents")
-            if sum(x.file_size for x in entries)>20*1024*1024:
-                raise ValueError("Archive too large")
-            for entry in sorted(entries,key=lambda x:x.filename)[offset:offset+4]:
-                if entry.file_size>2*1024*1024: raise ValueError("Image too large")
-                with Image.open(io.BytesIO(archive.read(entry))) as im:
-                    im=ImageOps.exif_transpose(im).convert("RGB")
-                    im.thumbnail((1200,1200))
-                    buf=io.BytesIO()
-                    im.save(buf,"WEBP",quality=88)
-                    decoded["/"+entry.filename]=buf.getvalue()
-    except Exception:
+        decoded=decode_menu_archive(raw,offset)
+    except ValueError:
         raise HTTPException(422,"Use the original HarmonySweets-assets.zip with 49 valid images")
     for path,content in decoded.items():
         entry=await run_in_threadpool(upload_cloud,path,content)
@@ -391,39 +363,13 @@ def quote(basket):
             rows.append({"name":p["name"],"variant":v["name"],"quantity":line.quantity,"price_cents":v["price_cents"],"total_cents":v["price_cents"]*line.quantity})
     return rows,sum(r["total_cents"] for r in rows)
 
-def money(cents):
-    return f"{CURRENCY} {Decimal(cents)/100:.2f}"
-
-def generate_pdf(path,rows,total,ref):
-    styles=getSampleStyleSheet()
-    styles["Title"].fontName="Times-Roman"
-    styles["Title"].textColor=colors.HexColor("#493e34")
-    doc=SimpleDocTemplate(path,leftMargin=20*mm,rightMargin=20*mm,topMargin=16*mm,bottomMargin=18*mm)
-    logo=get_media("/assets/logo.webp")
-    story=[]
-    if logo:
-        story.append(PDFImage(io.BytesIO(logo),width=34*mm,height=36*mm))
-    story += [Paragraph("Harmony Sweets",styles["Title"]),Paragraph("Order request &nbsp; | &nbsp; "+ref,styles["Normal"]),Spacer(1,8*mm)]
-    data=[["Item / size","Qty","Unit price","Amount"]]
-    for r in rows:
-        data.append([Paragraph(escape(r["name"])+"<br/>"+escape(r["variant"]),styles["Normal"]),str(r["quantity"]),money(r["price_cents"]),money(r["total_cents"])])
-    data.append(["Estimated total","", "",money(total)])
-    table=Table(data,colWidths=[75*mm,13*mm,38*mm,38*mm],repeatRows=1)
-    table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#c3a36f")),("BACKGROUND",(0,1),(-1,-1),colors.HexColor("#f8f3eb")),("TEXTCOLOR",(0,0),(-1,-1),colors.HexColor("#493e34")),("VALIGN",(0,0),(-1,-1),"TOP"),("ALIGN",(1,0),(-1,-1),"RIGHT"),("BOTTOMPADDING",(0,0),(-1,-1),9),("LINEABOVE",(0,-1),(-1,-1),1,colors.HexColor("#c3a36f"))]))
-    story += [table,Spacer(1,6*mm),Paragraph("Order request only. Availability, tax and delivery are confirmed by the owner.",styles["Normal"])]
-    def frame(canvas,doc):
-        w,h=doc.pagesize
-        canvas.setStrokeColor(colors.HexColor("#c3a36f"));canvas.rect(10*mm,10*mm,w-20*mm,h-20*mm)
-        canvas.setFont("Times-Roman",10);canvas.drawCentredString(w/2,12*mm,"Harmony Sweets  |  "+str(doc.page))
-    doc.build(story,onFirstPage=frame,onLaterPages=frame)
-
 @app.post("/api/orders/pdf")
 def order_pdf(basket:Basket,request:Request):
     rows,total=quote(basket)
     now=int(time.time())
     token=secrets.token_urlsafe(24)
     buffer=io.BytesIO()
-    generate_pdf(buffer,rows,total,token[:8].upper())
+    generate_pdf(buffer,rows,total,token[:8].upper(),CURRENCY,get_media("/assets/logo.webp"))
     with db() as con:
         if con.postgres: con.execute("SELECT pg_advisory_xact_lock(4274192019)")
         con.execute("DELETE FROM order_pdfs WHERE expires_at<=?",(now,))
