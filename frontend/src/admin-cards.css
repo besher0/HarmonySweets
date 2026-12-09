@@ -1,9 +1,7 @@
 .admin-product-toolbar {
   display: grid;
-  grid-template-columns: minmax(180px, 1.5fr) minmax(120px, 1fr) minmax(
-      110px,
-      0.8fr
-    ) auto;
+  /* prettier-ignore */
+  grid-template-columns: minmax(180px, 1.5fr) minmax(120px, 1fr) minmax(110px, 0.8fr) auto;
   gap: 10px;
   align-items: center;
   margin-bottom: 16px;
