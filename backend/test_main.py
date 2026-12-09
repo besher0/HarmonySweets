@@ -548,7 +548,6 @@ class MenuTests(unittest.TestCase):
                     self.assertEqual(result.status_code, 502)
                     self.assertNotIn("RuntimeError", result.text)
 
-
     def test_validation_does_not_echo_password_or_token(self):
         headers = {"X-Harmony-Admin": "1"}
         with TestClient(app) as c:

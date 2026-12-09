@@ -24,3 +24,5 @@ This branch is not deployed. All automated checks use disposable SQLite/PostgreS
 ## Rollback
 
 Keep the previous production commit and verified backup. New auth/rate-limit tables are additive. A previous app version can ignore them. Do not delete production tables or restore a backup over live data without a separate reviewed recovery plan.
+
+The production-profile CI starts the app with Render-mode settings and a disposable non-superuser PostgreSQL role. It verifies proxy IP isolation, secure-cookie attributes, production security headers, disabled documentation, logout and concurrent menu requests. It does not prove the real Render ingress network or validate production credentials. The app role owns its dedicated test database so startup initialization is allowed; this is not a production least-privilege migration.

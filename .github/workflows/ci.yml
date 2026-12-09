@@ -67,6 +67,25 @@ jobs:
             echo "$table: backup and restore row counts match ($after)"
           done
           rm /tmp/harmony-ci-backup.sql
+      - name: Production profile with isolated non-superuser role
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$PG_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE ROLE harmony_profile LOGIN PASSWORD 'ci-profile-only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
+          docker exec "$PG_CONTAINER" createdb -U postgres -O harmony_profile harmony_profile
+          export DATABASE_URL="postgresql://harmony_profile:ci-profile-only@127.0.0.1:5432/harmony_profile"
+          export ADMIN_PASSWORD="ci-profile-only-password"
+          export COOKIE_SECURE=1 RENDER=true FORWARDED_ALLOW_IPS=127.0.0.1
+          export DATA_DIR="$(mktemp -d)"
+          uvicorn backend.main:app --host 127.0.0.1 --port 10001 --no-access-log --forwarded-allow-ips 127.0.0.1 > /tmp/harmony-profile.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; rm -rf "$DATA_DIR"' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:10001/api/health; then break; fi
+            sleep 1
+          done
+          python scripts/test_production_profile.py || { cat /tmp/harmony-profile.log; exit 1; }
   frontend:
     runs-on: ubuntu-latest
     steps:
