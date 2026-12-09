@@ -1,4 +1,12 @@
 import os, tempfile, unittest, io
+from urllib.parse import urlsplit
+# Tests must never point to a real hosted database or Cloudinary account.
+if os.environ.get("DATABASE_URL"):
+    test_db=urlsplit(os.environ["DATABASE_URL"])
+    if test_db.hostname not in ("127.0.0.1","localhost","::1") or test_db.path!="/harmony_test":
+        raise RuntimeError("Tests require an isolated local harmony_test database")
+os.environ.pop("CLOUDINARY_URL",None)
+os.environ.pop("RENDER",None)
 from unittest.mock import patch
 from PIL import Image
 from pathlib import Path
@@ -249,3 +257,43 @@ class MenuTests(unittest.TestCase):
             self.assertEqual(await asyncio.gather(*tasks),[200,200,200])
             self.assertEqual(await call(5),200)
         asyncio.run(scenario())
+
+    def test_menu_cache_invalidation(self):
+        from backend.main import load_menu
+        with TestClient(app) as c:
+            headers={"X-Harmony-Admin":"1"}
+            c.post("/api/admin/login",headers=headers,json={"password":"test-only-password"})
+            with patch("backend.main.load_menu",wraps=load_menu) as load:
+                self.assertEqual(c.get("/api/menu").status_code,200)
+                self.assertEqual(c.get("/api/menu").status_code,200)
+                self.assertEqual(load.call_count,1)
+                result=c.post("/api/admin/categories",headers=headers,json={"name":"Cache test","position":998})
+                self.assertEqual(result.status_code,200)
+                category=result.json()["id"]
+                try:
+                    self.assertTrue(any(x["id"]==category for x in c.get("/api/menu").json()["categories"]))
+                    self.assertEqual(load.call_count,2)
+                finally:
+                    c.delete("/api/admin/categories/"+str(category),headers=headers)
+                self.assertFalse(any(x["id"]==category for x in c.get("/api/menu").json()["categories"]))
+                self.assertEqual(load.call_count,3)
+
+    def test_expiry_cleanup(self):
+        from backend.main import db,cleanup_expired,initialize
+        import time
+        initialize()
+        token="expired-test-token"
+        with db() as con:
+            con.execute("INSERT INTO order_pdfs(token,content,expires_at) VALUES(?,?,?) ON CONFLICT(token) DO NOTHING",(token,b"test",int(time.time())-1))
+        cleanup_expired()
+        with db() as con:
+            self.assertIsNone(con.execute("SELECT token FROM order_pdfs WHERE token=?",(token,)).fetchone())
+
+    def test_postgres_pool_lifespan(self):
+        import backend.main as main
+        with TestClient(app) as c:
+            if main.DATABASE_URL:
+                self.assertIsNotNone(main.pool)
+                self.assertLessEqual(main.pool.max_size,4)
+            self.assertEqual(c.get("/api/health").status_code,200)
+        self.assertIsNone(main.pool)

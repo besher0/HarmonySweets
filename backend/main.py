@@ -1,6 +1,9 @@
 import os, json, sqlite3, secrets, time, hmac, io, re
 import hashlib
 import logging
+import asyncio
+import threading
+from psycopg_pool import ConnectionPool, PoolTimeout
 from backend.security import RequestGuard, client_key
 from backend.cloud_config import normalize_cloudinary_url
 from backend.pdf import generate_pdf
@@ -38,6 +41,17 @@ CURRENCY = os.getenv("CURRENCY", "CAD")
 SECURE = os.getenv("COOKIE_SECURE", "1") == "1"
 PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
+pool = None
+menu_lock = threading.RLock()
+menu_cache = None
+menu_cache_until = 0.0
+MENU_TTL_SECONDS = 30
+
+def invalidate_menu():
+    global menu_cache, menu_cache_until
+    with menu_lock:
+        menu_cache = None
+        menu_cache_until = 0.0
 if os.getenv("RENDER") == "true" and not DATABASE_URL:
     raise RuntimeError("DATABASE_URL is required on Render")
 
@@ -52,9 +66,14 @@ class Database:
 @contextmanager
 def db():
     if DATABASE_URL:
-        with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=15, prepare_threshold=None) as con:
-            con.execute("SET LOCAL search_path TO harmony_sweets")
-            yield Database(con, True)
+        connection = pool.connection(timeout=5) if pool is not None else psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=15, prepare_threshold=None)
+        try:
+            with connection as con:
+                con.execute("SET LOCAL search_path TO harmony_sweets")
+                con.execute("SET LOCAL statement_timeout TO '15s'")
+                yield Database(con, True)
+        except PoolTimeout:
+            raise HTTPException(503,"Database busy. Try again shortly.",headers={"Retry-After":"5"})
     else:
         con = sqlite3.connect(DATA / "menu.sqlite3", timeout=15)
         con.row_factory = sqlite3.Row
@@ -65,6 +84,7 @@ def db():
             con.close()
 
 def initialize():
+    invalidate_menu()
     with db() as con:
         if con.postgres:
             con.execute("SELECT pg_advisory_xact_lock(4274192018)")
@@ -133,12 +153,42 @@ def persist_cloud(entry, logo=None):
         save_cloud(con,entry)
         if logo is not None:
             con.execute("INSERT INTO media(path,content) VALUES(?,?) ON CONFLICT(path) DO UPDATE SET content=excluded.content",(entry[0],logo))
+    invalidate_menu()
+
+def cleanup_expired():
+    now=int(time.time())
+    with db() as con:
+        for table in ("order_pdfs","admin_sessions","login_attempts","pdf_limits"):
+            con.execute(f"DELETE FROM {table} WHERE expires_at<=?",(now,))
+
+async def cleanup_loop(stop):
+    while not stop.is_set():
+        try:
+            await asyncio.wait_for(stop.wait(),timeout=600)
+        except asyncio.TimeoutError:
+            try: await run_in_threadpool(cleanup_expired)
+            except Exception:
+                logging.getLogger("uvicorn.error").warning("Periodic expiry cleanup failed")
 
 @asynccontextmanager
 async def lifespan(app):
-
-    initialize()
-    yield
+    global pool
+    stop=asyncio.Event()
+    task=None
+    try:
+        if DATABASE_URL:
+            pool=ConnectionPool(DATABASE_URL,min_size=1,max_size=4,max_idle=60,timeout=5,max_waiting=32,open=False,kwargs={"row_factory":dict_row,"connect_timeout":10,"prepare_threshold":None})
+            await run_in_threadpool(lambda:pool.open(wait=True,timeout=15))
+        await run_in_threadpool(initialize)
+        await run_in_threadpool(cleanup_expired)
+        task=asyncio.create_task(cleanup_loop(stop))
+        yield
+    finally:
+        stop.set()
+        if task is not None: await task
+        if pool is not None:
+            await run_in_threadpool(pool.close)
+            pool=None
 
 production = os.getenv("RENDER") == "true"
 app = FastAPI(title="Harmony Sweets API", lifespan=lifespan, docs_url=None if production else "/docs", redoc_url=None if production else "/redoc", openapi_url=None if production else "/openapi.json")
@@ -241,8 +291,7 @@ def logout(request: Request,response: Response):
     response.delete_cookie("harmony_session",path="/api",secure=SECURE,httponly=True,samesite="strict")
     return {"ok":True}
 
-@app.get("/api/menu")
-def menu():
+def load_menu():
     with db() as con:
         cats=[c for c in all_rows(con,"categories") if c["active"]]
         ids={c["id"] for c in cats}
@@ -251,6 +300,15 @@ def menu():
         media={r["path"]:r["url"] for r in con.execute("SELECT path,url FROM cloud_media")}
         products=[dict(p,image=media.get(p["image"],p["image"])) for p in products]
     return {"categories":cats,"products":products,"currency":CURRENCY,"phone":PHONE}
+
+@app.get("/api/menu")
+def menu():
+    global menu_cache, menu_cache_until
+    with menu_lock:
+        if menu_cache is None or time.monotonic() >= menu_cache_until:
+            menu_cache=load_menu()
+            menu_cache_until=time.monotonic()+MENU_TTL_SECONDS
+        return menu_cache
 
 @app.get("/api/admin/menu",dependencies=[Depends(admin)])
 def admin_menu():
@@ -272,6 +330,7 @@ def save(table, body, id=None):
         else:
             read_row(con,table,id)
             con.execute(f"UPDATE {table} SET data=? WHERE id=?",(json.dumps(data),id))
+    invalidate_menu()
     return dict(data,id=id)
 
 @app.post("/api/admin/categories",dependencies=[Depends(admin)])
@@ -287,6 +346,7 @@ def delete_category(id:int):
         if any(p["category_id"]==id for p in all_rows(con,"products")):
             raise HTTPException(409,"Move or delete products before deleting category")
         con.execute("DELETE FROM categories WHERE id=?",(id,))
+    invalidate_menu()
     return {"ok":True}
 
 @app.post("/api/admin/products",dependencies=[Depends(admin)])
@@ -300,6 +360,7 @@ def delete_product(id:int):
     with db() as con:
         read_row(con,"products",id)
         con.execute("DELETE FROM products WHERE id=?",(id,))
+    invalidate_menu()
     return {"ok":True}
 
 @app.post("/api/admin/upload",dependencies=[Depends(admin)])
@@ -345,8 +406,7 @@ def migrate_images():
         rows=con.execute("SELECT m.path,m.content FROM media m LEFT JOIN cloud_media c ON m.path=c.path WHERE c.path IS NULL ORDER BY m.path LIMIT 4").fetchall()
     for row in rows:
         entry=upload_cloud(row["path"],bytes(row["content"]))
-        with db() as con:
-            save_cloud(con,entry)
+        persist_cloud(entry)
     return {"migrated":len(rows),**cloud_status()}
 
 @app.get("/api/health")
@@ -413,7 +473,7 @@ def order_pdf(basket:Basket,request:Request):
     buffer=io.BytesIO()
     generate_pdf(buffer,rows,total,token[:8].upper(),CURRENCY,get_media("/assets/logo.webp"))
     with db() as con:
-        if con.postgres: con.execute("SELECT pg_advisory_xact_lock(4274192019)")
+        auth_transaction(con,4274192019)
         con.execute("DELETE FROM order_pdfs WHERE expires_at<=?",(now,))
         if con.execute("SELECT COUNT(*) AS n FROM order_pdfs").fetchone()["n"]>=2000:
             raise HTTPException(503,"PDF capacity reached; try later")

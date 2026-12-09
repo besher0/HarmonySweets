@@ -6,3 +6,4 @@ pillow==13.0.0
 python-multipart==0.0.34
 psycopg[binary]==3.3.10
 cloudinary==1.47.0
+psycopg-pool==3.3.4
