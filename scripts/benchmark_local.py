@@ -37,9 +37,7 @@ def report(label, samples):
 with ThreadPoolExecutor(max_workers=8) as executor:
     report("menu", list(executor.map(lambda _: request("/api/menu")[0], range(40))))
     report("health", list(executor.map(lambda _: request("/api/health")[0], range(10))))
-_, _, headers = request(
-    "/api/admin/login", {"password": os.environ["SMOKE_ADMIN_PASSWORD"]}
-)
+_, _, headers = request("/api/admin/login", {"password": os.environ["SMOKE_ADMIN_PASSWORD"]})
 cookie = headers["Set-Cookie"].split(";", 1)[0]
 report("admin_menu", [request("/api/admin/menu", cookie=cookie)[0] for _ in range(10)])
 elapsed, payload, _ = request(
