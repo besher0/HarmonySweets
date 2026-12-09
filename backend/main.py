@@ -24,7 +24,8 @@ import cloudinary
 import cloudinary.uploader
 import cloudinary.api
 from starlette.concurrency import run_in_threadpool
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, JSONResponse
+from fastapi.exceptions import RequestValidationError
 import psycopg
 from psycopg.rows import dict_row
 from pathlib import Path
@@ -64,7 +65,7 @@ if os.getenv("RENDER") == "true":
         raise RuntimeError("DATABASE_URL is required on Render")
     if not SECURE:
         raise RuntimeError("Secure cookies are required on Render")
-    if "*" in os.getenv("FORWARDED_ALLOW_IPS", "").split(","):
+    if "*" in [value.strip() for value in os.getenv("FORWARDED_ALLOW_IPS", "").split(",")]:
         raise RuntimeError("Configure verified proxy addresses instead of wildcard trust")
 
 
@@ -289,6 +290,12 @@ app = FastAPI(
 app.add_middleware(RequestGuard)
 
 
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    # Pydantic error input can contain passwords, tokens or private payloads.
+    return JSONResponse({"detail": "Invalid request data"}, status_code=422)
+
+
 class Category(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     position: int = Field(default=0, ge=0, le=10000)
@@ -389,6 +396,7 @@ def login(body: Login, request: Request, response: Response):
                 429, "Try again later", headers={"Retry-After": str(max(1, recent[0] + 900 - now))}
             )
         elif not hmac.compare_digest(body.password.encode(), PASSWORD.encode()):
+            # Bound expensive database work during distributed password guessing.
             if (
                 not row
                 and con.execute("SELECT COUNT(*) AS n FROM login_attempts").fetchone()["n"] >= 10000
@@ -474,6 +482,7 @@ def admin_menu():
 def save(table, body, id=None):
     data = body.model_dump()
     with db() as con:
+        auth_transaction(con, 4274192022)
         if table == "products":
             read_row(con, "categories", data["category_id"])
             names = [v["name"].strip().casefold() for v in data["variants"]]
@@ -507,6 +516,7 @@ def edit_category(id: int, body: Category):
 @app.delete("/api/admin/categories/{id}", dependencies=[Depends(admin)])
 def delete_category(id: int):
     with db() as con:
+        auth_transaction(con, 4274192022)
         read_row(con, "categories", id)
         if any(p["category_id"] == id for p in all_rows(con, "products")):
             raise HTTPException(409, "Move or delete products before deleting category")
@@ -528,6 +538,7 @@ def edit_product(id: int, body: Product):
 @app.delete("/api/admin/products/{id}", dependencies=[Depends(admin)])
 def delete_product(id: int):
     with db() as con:
+        auth_transaction(con, 4274192022)
         read_row(con, "products", id)
         con.execute("DELETE FROM products WHERE id=?", (id,))
     invalidate_menu()

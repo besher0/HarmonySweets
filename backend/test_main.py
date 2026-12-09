@@ -547,3 +547,69 @@ class MenuTests(unittest.TestCase):
                     result = c.post("/api/admin/cloudinary/check", headers=headers)
                     self.assertEqual(result.status_code, 502)
                     self.assertNotIn("RuntimeError", result.text)
+
+
+    def test_validation_does_not_echo_password_or_token(self):
+        headers = {"X-Harmony-Admin": "1"}
+        with TestClient(app) as c:
+            value = "sensitive-test-value" * 40
+            response = c.post("/api/admin/login", headers=headers, json={"password": value})
+            self.assertEqual(response.status_code, 422)
+            self.assertNotIn(value, response.text)
+            self.assertEqual(response.json(), {"detail": "Invalid request data"})
+
+    def test_trailing_slash_rate_limit_classification(self):
+        from backend.security import bucket_for
+
+        for method, path, bucket in (
+            ("POST", "/api/admin/login/", "login"),
+            ("POST", "/api/orders/pdf/", "pdf"),
+            ("POST", "/api/admin/import-assets/stage/", "import"),
+            ("GET", "/api/menu/", "menu"),
+        ):
+            self.assertEqual(bucket_for(method, path), bucket)
+
+    def test_category_product_write_race(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from fastapi import HTTPException
+        from backend.main import (
+            Category,
+            Product,
+            Variant,
+            save,
+            delete_category,
+            delete_product,
+            initialize,
+        )
+
+        initialize()
+        category = save("categories", Category(name="Race test"))
+        product = Product(
+            category_id=category["id"],
+            name="Race test",
+            variants=[Variant(name="One", price_cents=1)],
+        )
+
+        def add():
+            try:
+                return save("products", product)
+            except HTTPException as e:
+                return e.status_code
+
+        def remove():
+            try:
+                return delete_category(category["id"])
+            except HTTPException as e:
+                return e.status_code
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            a = executor.submit(add)
+            b = executor.submit(remove)
+            created, deleted = a.result(), b.result()
+        if isinstance(created, dict):
+            self.assertEqual(deleted, 409)
+            delete_product(created["id"])
+            delete_category(category["id"])
+        else:
+            self.assertEqual(created, 404)
+            self.assertEqual(deleted, {"ok": True})

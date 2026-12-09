@@ -20,6 +20,7 @@ RULES = {
 
 
 def bucket_for(method, path):
+    path = path.rstrip("/") or "/"
     if path == "/api/menu":
         return "menu"
     if path == "/api/admin/login":
@@ -97,7 +98,7 @@ class RequestGuard:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        path, method = scope["path"], scope["method"]
+        path, method = scope["path"].rstrip("/") or "/", scope["method"]
         request_id = uuid4().hex
         started = time.monotonic()
         bucket = bucket_for(method, path)
@@ -158,6 +159,12 @@ class RequestGuard:
             retry = self.limiter.check((bucket, client_key(scope)), limit, seconds)
             if retry:
                 return await reject(429, "Too many requests. Try again later.", retry)
+        # A separate global budget prevents distributed abuse of expensive endpoints.
+        if bucket in ("login", "pdf"):
+            limit = 60 if bucket == "login" else 30
+            retry = self.limiter.check((bucket, "global"), limit, 60)
+            if retry:
+                return await reject(429, "Service temporarily busy. Try again later.", retry)
         expensive = bucket in ("pdf", "upload", "import", "cloud_check")
         with self.lock:
             capacity = 34 if path == "/api/health" else 32
