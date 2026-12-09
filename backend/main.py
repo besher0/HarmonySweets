@@ -126,6 +126,12 @@ def upload_cloud(path, content):
 def save_cloud(con,entry):
     con.execute("INSERT INTO cloud_media(path,public_id,url) VALUES(?,?,?) ON CONFLICT(path) DO UPDATE SET public_id=excluded.public_id,url=excluded.url",entry)
 
+def persist_cloud(entry, logo=None):
+    with db() as con:
+        save_cloud(con,entry)
+        if logo is not None:
+            con.execute("INSERT INTO media(path,content) VALUES(?,?) ON CONFLICT(path) DO UPDATE SET content=excluded.content",(entry[0],logo))
+
 @asynccontextmanager
 async def lifespan(app):
 
@@ -227,6 +233,9 @@ def menu():
         cats=[c for c in all_rows(con,"categories") if c["active"]]
         ids={c["id"] for c in cats}
         products=[p for p in all_rows(con,"products") if p["active"] and p["category_id"] in ids]
+        # Only public output gets CDN URLs. Admin editing keeps stable internal image paths.
+        media={r["path"]:r["url"] for r in con.execute("SELECT path,url FROM cloud_media")}
+        products=[dict(p,image=media.get(p["image"],p["image"])) for p in products]
     return {"categories":cats,"products":products,"currency":CURRENCY,"phone":PHONE}
 
 @app.get("/api/admin/menu",dependencies=[Depends(admin)])
@@ -285,13 +294,12 @@ async def upload(file:UploadFile=File(...)):
     raw=await file.read(8*1024*1024+1)
     if len(raw)>8*1024*1024: raise HTTPException(413,"Image exceeds 8 MB")
     try:
-        content=normalize_image(raw)
+        content=await run_in_threadpool(normalize_image,raw)
     except ValueError:
         raise HTTPException(422,"Invalid image")
     path="/uploads/"+secrets.token_hex(16)+".webp"
     entry=await run_in_threadpool(upload_cloud,path,content)
-    with db() as con:
-        save_cloud(con,entry)
+    await run_in_threadpool(persist_cloud,entry)
     return {"image":path,"url":entry[2],"public_id":entry[1]}
 
 @app.post("/api/admin/import-assets",dependencies=[Depends(admin)])
@@ -301,16 +309,12 @@ async def import_assets(file:UploadFile=File(...),offset:int=0):
     raw=await file.read(12*1024*1024+1)
     if len(raw)>12*1024*1024: raise HTTPException(413,"Archive exceeds 12 MB")
     try:
-        decoded=decode_menu_archive(raw,offset)
+        decoded=await run_in_threadpool(decode_menu_archive,raw,offset)
     except ValueError:
         raise HTTPException(422,"Use the original HarmonySweets-assets.zip with 49 valid images")
     for path,content in decoded.items():
         entry=await run_in_threadpool(upload_cloud,path,content)
-        with db() as con:
-            save_cloud(con,entry)
-            # Keep only a tiny logo copy for reliable PDF generation.
-            if path=="/assets/logo.webp":
-                con.execute("INSERT INTO media(path,content) VALUES(?,?) ON CONFLICT(path) DO UPDATE SET content=excluded.content",(path,content))
+        await run_in_threadpool(persist_cloud,entry,content if path=="/assets/logo.webp" else None)
     return {"imported":len(decoded),"next_offset":offset+len(decoded) if offset+len(decoded)<49 else None}
 
 @app.get("/api/admin/cloudinary",dependencies=[Depends(admin)])
@@ -343,20 +347,31 @@ def serve_media(name:str,request:Request):
     if not re.fullmatch(r"[a-zA-Z0-9_-]+\.webp",name):
         raise HTTPException(404)
     with db() as con:
-        cloud=con.execute("SELECT url FROM cloud_media WHERE path=?",(request.url.path,)).fetchone()
-    if cloud:
-        return RedirectResponse(cloud["url"],status_code=307,headers={"Cache-Control":"no-cache"})
-    content=get_media(request.url.path)
+        media=con.execute("SELECT c.url, CASE WHEN c.url IS NULL THEN m.content ELSE NULL END AS content FROM (SELECT CAST(? AS TEXT) AS path) p LEFT JOIN cloud_media c ON c.path=p.path LEFT JOIN media m ON m.path=p.path",(request.url.path,)).fetchone()
+    if media["url"]:
+        return RedirectResponse(media["url"],status_code=307,headers={"Cache-Control":"public, max-age=60"})
+    content=bytes(media["content"]) if media["content"] is not None else None
     if content is None: raise HTTPException(404)
     return Response(content,media_type="image/webp",headers={"Cache-Control":"public, max-age=3600"})
 
 
+def rows_by_ids(con, table, ids):
+    if table not in ("products","categories"):
+        raise ValueError("Invalid table")
+    if not ids: return {}
+    placeholders=",".join("?" for _ in ids)
+    return {r["id"]:dict(json.loads(r["data"]),id=r["id"]) for r in con.execute(f"SELECT id,data FROM {table} WHERE id IN ({placeholders})",tuple(ids))}
+
 def quote(basket):
     with db() as con:
+        products=rows_by_ids(con,"products",sorted({line.product_id for line in basket.items}))
+        categories=rows_by_ids(con,"categories",sorted({p["category_id"] for p in products.values()}))
         rows=[]
         for line in basket.items:
-            p=read_row(con,"products",line.product_id)
-            c=read_row(con,"categories",p["category_id"])
+            p=products.get(line.product_id)
+            c=categories.get(p["category_id"]) if p else None
+            if p is None or c is None:
+                raise HTTPException(404,"Not found")
             v=next((v for v in p["variants"] if v["name"]==line.variant),None)
             if not p["active"] or not c["active"] or not v:
                 raise HTTPException(409,"A product or size is no longer available. Refresh the menu.")

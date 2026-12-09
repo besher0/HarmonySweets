@@ -127,3 +127,30 @@ class MenuTests(unittest.TestCase):
             self.assertEqual(image.size,(1200,600))
         with self.assertRaises(ValueError):
             normalize_image(b"not an image")
+
+    def test_batch_quote_preserves_order_and_prices(self):
+        from backend.main import Basket,quote
+        rows,total=quote(Basket(items=[{"product_id":25,"variant":"Large","quantity":2},{"product_id":25,"variant":"Large","quantity":1}]))
+        self.assertEqual(len(rows),2)
+        self.assertEqual(total,24000)
+        self.assertEqual([r["quantity"] for r in rows],[2,1])
+
+    def test_public_menu_uses_cdn_but_admin_keeps_image_alias(self):
+        from backend.main import db
+        path="/assets/sweet-01.webp"
+        url="https://res.cloudinary.com/test/image/upload/example.webp"
+        with TestClient(app) as c:
+            with db() as con:
+                old=con.execute("SELECT public_id,url FROM cloud_media WHERE path=?",(path,)).fetchone()
+                con.execute("INSERT INTO cloud_media(path,public_id,url) VALUES(?,?,?) ON CONFLICT(path) DO UPDATE SET public_id=excluded.public_id,url=excluded.url",(path,"test",url))
+            try:
+                self.assertEqual(c.get("/api/menu").json()["products"][0]["image"],url)
+                headers={"X-Harmony-Admin":"1"}
+                c.post("/api/admin/login",headers=headers,json={"password":"test-only-password"})
+                self.assertEqual(c.get("/api/admin/menu",headers=headers).json()["products"][0]["image"],path)
+            finally:
+                with db() as con:
+                    if old:
+                        con.execute("UPDATE cloud_media SET public_id=?,url=? WHERE path=?",(old["public_id"],old["url"],path))
+                    else:
+                        con.execute("DELETE FROM cloud_media WHERE path=?",(path,))

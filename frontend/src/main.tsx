@@ -1,4 +1,4 @@
-import React, {useEffect,useState} from 'react'
+import React, {useEffect,useState,useRef} from 'react'
 import {createRoot} from 'react-dom/client'
 import './style.css'
 
@@ -24,14 +24,15 @@ function Logo(){return <div className="logo"><Photo src="/assets/logo.webp" alt=
 function readCart():Line[]{try{const x=JSON.parse(localStorage.getItem('harmony-cart')||'[]');return Array.isArray(x)?x.filter(l=>Number.isInteger(l.product_id)&&typeof l.variant==='string'&&Number.isInteger(l.quantity)&&l.quantity>0&&l.quantity<=999).slice(0,100):[]}catch{return []}}
 function MenuPage(){
  const [menu,setMenu]=useState<Menu|null>(null),[err,setErr]=useState(''),[category,setCategory]=useState(0),[search,setSearch]=useState(''),[cart,setCart]=useState<Line[]>(readCart),[open,setOpen]=useState(false),[selected,setSelected]=useState<Product|null>(null),[variant,setVariant]=useState(''),[qty,setQty]=useState(1),[quote,setQuote]=useState<Quote|null>(null),[pdf,setPdf]=useState<File|null>(null),[busy,setBusy]=useState(false)
+ const cartVersion=useRef(0)
  const load=()=>api<Menu>('/api/menu').then(setMenu).catch(e=>setErr(errorText(e)))
  useEffect(()=>{void load()},[])
- useEffect(()=>{localStorage.setItem('harmony-cart',JSON.stringify(cart));setQuote(null);setPdf(null)},[cart])
+ useEffect(()=>{try{localStorage.setItem('harmony-cart',JSON.stringify(cart))}catch{};setQuote(null);setPdf(null)},[cart])
  const lines=cart.map(l=>{const p=menu?.products.find(p=>p.id===l.product_id);const v=p?.variants.find(v=>v.name===l.variant);return {l,p,v}})
  const count=cart.reduce((a,l)=>a+l.quantity,0),total=lines.reduce((a,{l,v})=>a+(v?.price_cents||0)*l.quantity,0)
- function change(id:number,v:string,n:number){setCart(prev=>{const old=prev.find(l=>l.product_id===id&&l.variant===v);const q=Math.min(999,(old?.quantity||0)+n);const rest=prev.filter(l=>l.product_id!==id||l.variant!==v);return q>0?[...rest,{product_id:id,variant:v,quantity:q}]:rest})}
+ function change(id:number,v:string,n:number){cartVersion.current++;setCart(prev=>{const old=prev.find(l=>l.product_id===id&&l.variant===v);const q=Math.min(999,(old?.quantity||0)+n);const rest=prev.filter(l=>l.product_id!==id||l.variant!==v);return q>0?[...rest,{product_id:id,variant:v,quantity:q}]:rest})}
  function select(p:Product){setSelected(p);setVariant(p.variants[0].name);setQty(1)}
- async function makePdf(){setBusy(true);setErr('');setQuote(null);setPdf(null);try{const q=await api<Quote>('/api/orders/pdf',{method:'POST',body:JSON.stringify({items:cart})});const r=await fetch(q.pdf_path);if(!r.ok)throw new Error('Could not load PDF');const file=new File([await r.blob()],'HarmonySweets-order.pdf',{type:'application/pdf'});setPdf(file);setQuote(q)}catch(e){setErr(errorText(e))}finally{setBusy(false)}}
+ async function makePdf(){const version=cartVersion.current;setBusy(true);setErr('');setQuote(null);setPdf(null);try{const q=await api<Quote>('/api/orders/pdf',{method:'POST',body:JSON.stringify({items:cart})});const r=await fetch(q.pdf_path);if(!r.ok)throw new Error('Could not load PDF');const file=new File([await r.blob()],'HarmonySweets-order.pdf',{type:'application/pdf'});if(cartVersion.current===version){setPdf(file);setQuote(q)}}catch(e){if(cartVersion.current===version)setErr(errorText(e))}finally{setBusy(false)}}
  function share(){if(!pdf)return;if(navigator.canShare?.({files:[pdf]})){navigator.share({files:[pdf],title:'Harmony Sweets order'}).catch(e=>{if(e.name!=='AbortError')setErr(errorText(e))})}else setErr('File sharing is unavailable here. Download the PDF or send its link in WhatsApp.')}
  const visible=menu?.products.filter(p=>(!category||p.category_id===category)&&(p.name+' '+p.description).toLowerCase().includes(search.toLowerCase()))||[]
  const featured=menu?.products.filter(p=>p.image).filter((p,i,a)=>a.findIndex(x=>x.category_id===p.category_id)===i).slice(0,2)||[]
