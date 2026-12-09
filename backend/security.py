@@ -17,7 +17,7 @@ def bucket_for(method, path):
     if path.startswith("/api/orders/pdf/"): return "pdf_read"
     if path.startswith(("/assets/", "/uploads/")): return "media"
     if path == "/api/admin/upload": return "upload"
-    if path in ("/api/admin/import-assets", "/api/admin/migrate-images"): return "import"
+    if path=="/api/admin/migrate-images" or path=="/api/admin/import-assets" or path.startswith("/api/admin/import-assets/"): return "import"
     if path.startswith("/api/admin/") and method in ("POST", "PUT", "DELETE", "PATCH"): return "write"
     if path.startswith("/api/admin/"): return "admin_read"
     return None
@@ -97,7 +97,7 @@ class RequestGuard:
         try:
             # Bound entire body before FastAPI parses multipart or JSON. Read only on write routes.
             if method in ("POST","PUT","PATCH","DELETE"):
-                maximum = 13*1024*1024 if path=="/api/admin/import-assets" else 9*1024*1024 if path=="/api/admin/upload" else 128*1024
+                maximum = 13*1024*1024 if path in ("/api/admin/import-assets","/api/admin/import-assets/stage") else 9*1024*1024 if path=="/api/admin/upload" else 128*1024
                 headers = dict(scope.get("headers", []))
                 try:
                     if int(headers.get(b"content-length", b"0")) > maximum:

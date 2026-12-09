@@ -297,3 +297,27 @@ class MenuTests(unittest.TestCase):
                 self.assertLessEqual(main.pool.max_size,4)
             self.assertEqual(c.get("/api/health").status_code,200)
         self.assertIsNone(main.pool)
+
+    def test_staged_zip_owner_and_batches(self):
+        import zipfile
+        buf=io.BytesIO()
+        Image.new("RGB",(20,20),"red").save(buf,"WEBP")
+        archive=io.BytesIO()
+        with zipfile.ZipFile(archive,"w") as z:
+            for name in ["assets/logo.webp"]+[f"assets/{prefix}-{i:02}.webp" for prefix in ("food","sweet") for i in range(1,25)]:
+                z.writestr(name,buf.getvalue())
+        headers={"X-Harmony-Admin":"1"}
+        with TestClient(app) as c:
+            c.post("/api/admin/login",headers=headers,json={"password":"test-only-password"})
+            with patch("backend.main.cloud_ready",return_value=True), patch("backend.main.upload_cloud",side_effect=lambda path,content:(path,"test","https://res.cloudinary.com/test/image/upload/example.webp")), patch("backend.main.persist_cloud") as persist:
+                stage=c.post("/api/admin/import-assets/stage",headers=headers,files={"file":("assets.zip",archive.getvalue(),"application/zip")})
+                self.assertEqual(stage.status_code,200,stage.text)
+                token=stage.json()["token"]
+                first=c.post("/api/admin/import-assets/batch",headers=headers,json={"token":token,"offset":0})
+                self.assertEqual(first.json(),{"imported":4,"next_offset":4})
+                self.assertEqual(persist.call_count,4)
+                from backend.main import import_stages
+                self.assertIsNone(import_stages.get("different-owner",token))
+                last=c.post("/api/admin/import-assets/batch",headers=headers,json={"token":token,"offset":48})
+                self.assertEqual(last.json(),{"imported":1,"next_offset":None})
+                self.assertEqual(c.post("/api/admin/import-assets/batch",headers=headers,json={"token":token,"offset":0}).status_code,404)

@@ -38,3 +38,5 @@ Admin sessions (hashed with the admin password) and failed-login/PDF limits pers
 
 ## Connection and cache limits
 PostgreSQL uses a bounded client pool (1–4 connections, 5-second checkout timeout) and transaction-local schema/statement timeout. Public menu cache is in-process for 30 seconds; admin writes and media imports invalidate it immediately. Prices in quotes always come from the database, not the cache. Expired PDFs and authentication records are cleaned at startup and every 10 minutes while the service is running. SQLite remains the local fallback. LOG_REQUEST_TIMINGS=1 enables structured per-request timing without paths, IPs, cookies or payloads. Hosted database and Cloudinary credentials are explicitly rejected/removed in unit tests.
+
+The dashboard now sends the original ZIP once, then requests four-image batches by a session-bound temporary token. At most two archives are staged in memory for 20 minutes. If a worker restarts, select the ZIP again. The legacy offset endpoint is retained. Public Cloudinary images request responsive widths and fall back to their original URL if transformations fail.

@@ -7,7 +7,7 @@ from psycopg_pool import ConnectionPool, PoolTimeout
 from backend.security import RequestGuard, client_key
 from backend.cloud_config import normalize_cloudinary_url
 from backend.pdf import generate_pdf
-from backend.images import normalize_image, decode_menu_archive
+from backend.images import normalize_image, decode_menu_archive, validate_menu_archive, ImportStages
 
 raw_cloud_url = os.environ.get("CLOUDINARY_URL", "")
 normalized_cloud_url = normalize_cloudinary_url(raw_cloud_url)
@@ -46,6 +46,7 @@ menu_lock = threading.RLock()
 menu_cache = None
 menu_cache_until = 0.0
 MENU_TTL_SECONDS = 30
+import_stages=ImportStages()
 
 def invalidate_menu():
     global menu_cache, menu_cache_until
@@ -156,6 +157,7 @@ def persist_cloud(entry, logo=None):
     invalidate_menu()
 
 def cleanup_expired():
+    import_stages.prune()
     now=int(time.time())
     with db() as con:
         for table in ("order_pdfs","admin_sessions","login_attempts","pdf_limits"):
@@ -185,6 +187,7 @@ async def lifespan(app):
         yield
     finally:
         stop.set()
+        import_stages.clear()
         if task is not None: await task
         if pool is not None:
             await run_in_threadpool(pool.close)
@@ -222,6 +225,10 @@ class Line(BaseModel):
 
 class Basket(BaseModel):
     items: list[Line] = Field(min_length=1,max_length=100)
+
+class ImportBatch(BaseModel):
+    token: str = Field(min_length=32,max_length=32,pattern=r"^[A-Za-z0-9_-]+$")
+    offset: int = Field(ge=0,le=48)
 
 def all_rows(con, table):
     return sorted([dict(json.loads(r["data"]),id=r["id"]) for r in con.execute(f"SELECT * FROM {table}")], key=lambda r:(r["position"],r["id"]))
@@ -377,12 +384,7 @@ async def upload(file:UploadFile=File(...)):
     await run_in_threadpool(persist_cloud,entry)
     return {"image":path,"url":entry[2],"public_id":entry[1]}
 
-@app.post("/api/admin/import-assets",dependencies=[Depends(admin)])
-async def import_assets(file:UploadFile=File(...),offset:int=0):
-    require_cloud()
-    if offset<0 or offset>=49: raise HTTPException(422,"Invalid import offset")
-    raw=await file.read(12*1024*1024+1)
-    if len(raw)>12*1024*1024: raise HTTPException(413,"Archive exceeds 12 MB")
+async def import_batch(raw,offset):
     try:
         decoded=await run_in_threadpool(decode_menu_archive,raw,offset)
     except ValueError:
@@ -391,6 +393,39 @@ async def import_assets(file:UploadFile=File(...),offset:int=0):
         entry=await run_in_threadpool(upload_cloud,path,content)
         await run_in_threadpool(persist_cloud,entry,content if path=="/assets/logo.webp" else None)
     return {"imported":len(decoded),"next_offset":offset+len(decoded) if offset+len(decoded)<49 else None}
+
+@app.post("/api/admin/import-assets",dependencies=[Depends(admin)])
+async def import_assets(file:UploadFile=File(...),offset:int=0):
+    require_cloud()
+    if offset<0 or offset>=49: raise HTTPException(422,"Invalid import offset")
+    raw=await file.read(12*1024*1024+1)
+    if len(raw)>12*1024*1024: raise HTTPException(413,"Archive exceeds 12 MB")
+    return await import_batch(raw,offset)
+
+@app.post("/api/admin/import-assets/stage",dependencies=[Depends(admin)])
+async def stage_assets(request:Request,file:UploadFile=File(...)):
+    require_cloud()
+    raw=await file.read(12*1024*1024+1)
+    if len(raw)>12*1024*1024: raise HTTPException(413,"Archive exceeds 12 MB")
+    try:
+        await run_in_threadpool(validate_menu_archive,raw)
+        token=import_stages.put(session_hash(request.cookies["harmony_session"]),raw)
+    except ValueError:
+        raise HTTPException(422,"Use the original HarmonySweets-assets.zip with 49 valid images")
+    except OverflowError:
+        raise HTTPException(429,"Import staging is busy. Try again later.",headers={"Retry-After":"60"})
+    return {"token":token}
+
+@app.post("/api/admin/import-assets/batch",dependencies=[Depends(admin)])
+async def staged_batch(request:Request,body:ImportBatch):
+    require_cloud()
+    if body.offset%4: raise HTTPException(422,"Invalid batch offset")
+    owner=session_hash(request.cookies["harmony_session"])
+    raw=import_stages.get(owner,body.token)
+    if raw is None: raise HTTPException(404,"Import expired. Select the ZIP again.")
+    result=await import_batch(raw,body.offset)
+    if result["next_offset"] is None: import_stages.discard(owner,body.token)
+    return result
 
 @app.get("/api/admin/cloudinary",dependencies=[Depends(admin)])
 def cloud_status():
