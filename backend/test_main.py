@@ -179,3 +179,73 @@ class MenuTests(unittest.TestCase):
         finally:
             with db() as con:
                 con.execute("DELETE FROM pdf_limits WHERE client_key=?",("test-persistence",))
+
+    def test_proxy_isolation_and_ipv6_rotation(self):
+        from backend.security import client_key
+        from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+        from fastapi import FastAPI,Request
+        fake=FastAPI()
+        @fake.get("/")
+        def address(request:Request):
+            return {"key":client_key(request.scope)}
+        wrapped=ProxyHeadersMiddleware(fake,trusted_hosts="10.0.0.1")
+        with TestClient(wrapped,client=("10.0.0.1",1000)) as c:
+            r=c.get("/",headers={"X-Forwarded-For":"203.0.113.99, 198.51.100.10"})
+            self.assertEqual(r.json()["key"],"198.51.100.10")
+        with TestClient(wrapped,client=("198.51.100.11",1000)) as c:
+            self.assertEqual(c.get("/",headers={"X-Forwarded-For":"203.0.113.99"}).json()["key"],"198.51.100.11")
+        self.assertEqual(client_key({"client":("2001:db8:1:2::1",1)}),client_key({"client":("2001:db8:1:2::2",1)}))
+
+    def test_parallel_pdf_limit_and_distinct_clients(self):
+        from backend.main import db,initialize,persistent_pdf_limit
+        from concurrent.futures import ThreadPoolExecutor
+        from fastapi import HTTPException
+        initialize()
+        keys=("parallel-test-a","parallel-test-b")
+        def attempt(key):
+            try:
+                persistent_pdf_limit(key)
+                return 200
+            except HTTPException as e:
+                return e.status_code
+        try:
+            with ThreadPoolExecutor(max_workers=8) as executor:
+                results=list(executor.map(attempt,[keys[0]]*10+[keys[1]]*3))
+            self.assertEqual(results[:10].count(200),5)
+            self.assertEqual(results[:10].count(429),5)
+            self.assertEqual(results[10:],[200]*3)
+        finally:
+            with db() as con:
+                for key in keys: con.execute("DELETE FROM pdf_limits WHERE client_key=?",(key,))
+
+    def test_request_guard_parallel_capacity(self):
+        import asyncio
+        from backend.security import RequestGuard
+        async def scenario():
+            gate=asyncio.Event()
+            entered=0
+            async def inner(scope,receive,send):
+                nonlocal entered
+                entered+=1
+                await gate.wait()
+                await send({"type":"http.response.start","status":200,"headers":[]})
+                await send({"type":"http.response.body","body":b"ok"})
+            guard=RequestGuard(inner)
+            async def call(i):
+                statuses=[]
+                async def receive(): return {"type":"http.request","body":b"","more_body":False}
+                async def send(message):
+                    if message["type"]=="http.response.start": statuses.append(message["status"])
+                await guard({"type":"http","method":"POST","path":"/api/orders/pdf","client":("192.0.2."+str(i),1),"headers":[]},receive,send)
+                return statuses[0]
+            tasks=[asyncio.create_task(call(i)) for i in range(1,4)]
+            for _ in range(30):
+                if entered==3: break
+                await asyncio.sleep(.01)
+            self.assertEqual(entered,3)
+            try:
+                self.assertEqual(await call(4),429)
+            finally: gate.set()
+            self.assertEqual(await asyncio.gather(*tasks),[200,200,200])
+            self.assertEqual(await call(5),200)
+        asyncio.run(scenario())

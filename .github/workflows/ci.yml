@@ -3,6 +3,13 @@ permissions:
   contents: read
 on: [push, pull_request]
 jobs:
+  secret-history:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: python scripts/check_history_secrets.py
   backend:
     runs-on: ubuntu-latest
     steps:
