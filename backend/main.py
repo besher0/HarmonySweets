@@ -2,6 +2,8 @@ import os, json, sqlite3, secrets, time, hmac, io, re, zipfile
 import hashlib
 import logging
 from backend.cloud_config import normalize_cloudinary_url
+from backend.admin_security import AdminAccessMiddleware
+from threading import RLock
 
 raw_cloud_url = os.environ.get("CLOUDINARY_URL", "")
 normalized_cloud_url = normalize_cloudinary_url(raw_cloud_url)
@@ -48,6 +50,7 @@ if os.getenv("RENDER") == "true" and not DATABASE_URL:
     raise RuntimeError("DATABASE_URL is required on Render")
 sessions = {}
 attempts = {}
+auth_lock = RLock()
 Image.MAX_IMAGE_PIXELS = 20_000_000
 
 class Database:
@@ -137,7 +140,8 @@ async def lifespan(app):
     initialize()
     yield
 
-app = FastAPI(title="Harmony Sweets API", lifespan=lifespan)
+app = FastAPI(title="Harmony Sweets API", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(AdminAccessMiddleware, allow_local=not SECURE)
 
 class Category(BaseModel):
     name: str = Field(min_length=1,max_length=100)
@@ -181,8 +185,9 @@ def admin(request: Request):
     if request.headers.get("x-harmony-admin") != "1":
         raise HTTPException(403,"Missing admin header")
     token=request.cookies.get("harmony_session","")
-    if sessions.get(token,0)<time.time():
-        raise HTTPException(401,"Sign in required")
+    with auth_lock:
+        if sessions.get(token,0)<time.time():
+            raise HTTPException(401,"Sign in required")
 
 @app.post("/api/admin/login")
 def login(body: Login, request: Request, response: Response):
@@ -191,24 +196,30 @@ def login(body: Login, request: Request, response: Response):
     if not PASSWORD or len(PASSWORD)<12:
         raise HTTPException(503,"Configure ADMIN_PASSWORD (12+ characters)")
     now=time.time()
-    key=request.client.host if request.client else "unknown"
-    recent=[t for t in attempts.get(key,[]) if t>now-300]
-    if len(recent)>=8:
-        raise HTTPException(429,"Try again later")
-    if not hmac.compare_digest(body.password.encode(),PASSWORD.encode()):
-        attempts[key]=recent+[now]
-        raise HTTPException(401,"Incorrect password")
-    attempts.pop(key,None)
-    for token in list(sessions):
-        if sessions[token]<now: sessions.pop(token,None)
-    token=secrets.token_urlsafe(32)
-    sessions[token]=now+28800
+    # Use the verified Access identity instead of the shared reverse-proxy IP.
+    key=getattr(request.state,"access_email",None) or (request.client.host if request.client else "unknown")
+    with auth_lock:
+        for identity in list(attempts):
+            attempts[identity]=[t for t in attempts[identity] if t>now-300]
+            if not attempts[identity]: attempts.pop(identity,None)
+        recent=attempts.get(key,[])
+        if len(recent)>=8:
+            raise HTTPException(429,"Try again later")
+        if not hmac.compare_digest(body.password.encode(),PASSWORD.encode()):
+            attempts[key]=recent+[now]
+            raise HTTPException(401,"Incorrect password")
+        attempts.pop(key,None)
+        for token in list(sessions):
+            if sessions[token]<now: sessions.pop(token,None)
+        token=secrets.token_urlsafe(32)
+        sessions[token]=now+28800
     response.set_cookie("harmony_session",token,httponly=True,secure=SECURE,samesite="strict",max_age=28800,path="/api")
     return {"ok":True}
 
 @app.post("/api/admin/logout",dependencies=[Depends(admin)])
 def logout(request: Request,response: Response):
-    sessions.pop(request.cookies.get("harmony_session",""),None)
+    with auth_lock:
+        sessions.pop(request.cookies.get("harmony_session",""),None)
     response.delete_cookie("harmony_session",path="/api",secure=SECURE,httponly=True,samesite="strict")
     return {"ok":True}
 
